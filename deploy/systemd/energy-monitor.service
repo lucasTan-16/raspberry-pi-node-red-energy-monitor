@@ -1,0 +1,39 @@
+[Unit]
+Description=Raspberry Pi Node-RED energy monitor
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=all
+User=energy-monitor
+Group=energy-monitor
+WorkingDirectory=/opt/energy-monitor
+Environment=NODE_ENV=production
+Environment=ENERGY_HEALTH_URL=http://127.0.0.1:1880/energy-monitor/healthz
+EnvironmentFile=-/etc/energy-monitor/node-red.env
+ExecStart=/usr/bin/node /opt/energy-monitor/scripts/node-red-guardian.js -- /usr/bin/node /opt/energy-monitor/node_modules/node-red/red.js --settings /opt/energy-monitor/settings.js --userDir /var/lib/energy-monitor/node-red
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=90s
+TimeoutStopSec=20s
+WatchdogSec=30s
+KillMode=mixed
+StateDirectory=energy-monitor
+RuntimeDirectory=energy-monitor
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/energy-monitor
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
