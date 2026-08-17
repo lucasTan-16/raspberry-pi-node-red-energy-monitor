@@ -1,0 +1,16 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            energy_pulse: energy-pulse {
+                compatible = "openai,energy-pulse-counter";
+                pulse-gpios = <&gpio 17 0>;
+                debounce-us = <1000>;
+                status = "okay";
+            };
+        };
+    };
+};

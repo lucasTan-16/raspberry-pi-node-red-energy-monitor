@@ -1,0 +1,29 @@
+[Unit]
+Description=Serial energy edge agent with SQLite offline queue
+After=dev-ttyUSB0.device energy-monitor.service
+Wants=energy-monitor.service
+
+[Service]
+Type=simple
+User=energy-monitor
+Group=energy-monitor
+EnvironmentFile=/etc/energy-monitor/edge-agent.env
+ExecStart=/opt/energy-monitor/native/edge-agent/bin/energy-edge-agent
+Restart=always
+RestartSec=3s
+TimeoutStopSec=10s
+StateDirectory=energy-monitor
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/energy-monitor
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

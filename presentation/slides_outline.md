@@ -1,112 +1,102 @@
-# PPT Outline: IoT Monitoring and Data Repurposing System
+# PPT Outline: Raspberry Pi and Node-RED Energy Monitor
 
 ## Slide 1
 
-**Slide title:** IoT Monitoring and Data Repurposing System
+**Slide title:** Raspberry Pi + Node-RED Energy Monitor
 
-**Main message:** The project turns Arduino sensor readings into cloud-based monitoring and decision support.
+**Core points:**
+- Standalone IoT-style dashboard hosted in Node-RED.
+- Uses NESO Carbon Intensity API as the live data source.
+- Monitors current carbon intensity, generation mix, and 24h forecast.
+- Converts grid data into low-carbon energy decisions.
 
-**Bullet points:**
-- Arduino UNO R4 WiFi collects environmental data.
-- DHT22 measures temperature and humidity.
-- Processed results are stored in InfluxDB Cloud.
-- Grafana presents live status, trends, and alerts.
+**Recommended evidence screenshot placeholder:** `[Insert screenshot: dashboard landing page or architecture overview]`
 
-**Evidence screenshot placeholder:** `[Insert screenshot: final Grafana dashboard overview or system title slide]`
-
-**Speaker notes:** Introduce the system goal directly: this is not just a sensor display, but a small IoT pipeline that converts raw readings into meaningful decisions.
+**Speaker notes:** Introduce the project as a low-carbon energy monitoring system. Emphasize that it demonstrates an IoT pipeline through a public cloud data source, even without extra physical sensors.
 
 **Suggested speaking time:** 20 seconds
 
 ## Slide 2
 
-**Slide title:** Problem Statement and System Overview
+**Slide title:** Architecture and Communication
 
-**Main message:** Raw sensor values are useful, but users need context, risk levels, and recommended actions.
+**Core points:**
+- Raspberry Pi hosts the Node-RED runtime and Dashboard 2.0.
+- Flow sends HTTPS REST GET requests to `/intensity`, `/generation`, and `/intensity/{from}/fw24h`.
+- Refresh runs every 10 minutes, with manual refresh available.
+- System records HTTP status, latency, record count, and last update time.
+- Alerts appear when API data is missing or unavailable.
 
-**Bullet points:**
-- Low-cost systems often show only the latest value.
-- Users may not know whether readings are safe or stale.
-- The system connects sensing, processing, storage, and visualization.
-- Output includes status, risk score, alert state, and recommendation.
+**Recommended evidence screenshot placeholder:** `[Insert screenshot: architecture panel or communication status table]`
 
-**Evidence screenshot placeholder:** `[Insert screenshot: project overview diagram or Node-RED/serial workflow evidence]`
-
-**Speaker notes:** Explain the gap between collecting data and using data. The project solves this by repurposing DHT22 readings into operational meaning.
+**Speaker notes:** Walk through one refresh cycle from Raspberry Pi to NESO API, then back through Node-RED processing and into the dashboard. Point out that communication evidence is displayed, not hidden.
 
 **Suggested speaking time:** 25 seconds
 
 ## Slide 3
 
-**Slide title:** Hardware and Software Architecture
+**Slide title:** Data Repurposing Logic
 
-**Main message:** The architecture separates sensing, processing, cloud storage, and monitoring.
+**Core points:**
+- Classifies carbon-risk level from current gCO2/kWh.
+- Calculates a low-carbon index from 0 to 100.
+- Derives renewable share and total low-carbon supply.
+- Finds the best flexible-load window in the next 24 hours.
+- Estimates CO2 saving per shifted kWh and recommends run, delay, or monitor.
 
-**Bullet points:**
-- Hardware: Arduino UNO R4 WiFi plus DHT22 sensor.
-- Firmware reads temperature and humidity at fixed intervals.
-- WiFi sends readings to the processing or upload layer.
-- InfluxDB Cloud stores time-series measurements.
-- Grafana queries InfluxDB for dashboard panels.
+**Recommended evidence screenshot placeholder:** `[Insert screenshot: processing logic panel, debug output, or decision support data]`
 
-**Evidence screenshot placeholder:** `[Insert screenshot: Arduino wiring, serial monitor, or architecture diagram]`
+**Speaker notes:** Present this slide as the main coursework contribution. The system does not only display raw API values; it transforms them into decision-oriented metrics.
 
-**Speaker notes:** Walk through the path of one reading: DHT22 measurement, Arduino validation, WiFi transmission, cloud storage, and dashboard display.
-
-**Suggested speaking time:** 25 seconds
+**Suggested speaking time:** 35 seconds
 
 ## Slide 4
 
-**Slide title:** Data Repurposing and Reliability Design
+**Slide title:** Dashboard Monitoring
 
-**Main message:** The system converts raw temperature and humidity into risk-aware outputs and handles unreliable data.
+**Core points:**
+- Current Metrics page shows carbon intensity, risk, and low-carbon index.
+- Forecast page visualizes the next 24 hours of intensity data.
+- Generation Mix page separates renewable, low-carbon, fossil, and other sources.
+- Decision Support page highlights the best window and recommendation.
+- Evidence page supports testing with raw data and communication details.
 
-**Bullet points:**
-- Derived metrics include condensation risk and overall risk score.
-- Rules classify status as normal, watch, warning, or critical.
-- Recommendations translate data into actions.
-- Invalid, missing, or stale readings are flagged.
-- Alerts remain clear during sensor or network issues.
+**Recommended evidence screenshot placeholder:** `[Insert screenshot: dashboard pages, gauges, forecast chart, or generation mix table]`
 
-**Evidence screenshot placeholder:** `[Insert screenshot: processed data output, alert test, or risk logic table]`
-
-**Speaker notes:** Emphasize that repurposing is the key contribution: the system adds interpretation, thresholds, and recommendations instead of only forwarding raw values.
+**Speaker notes:** Describe the dashboard as a monitoring console. Connect each page to the rubric: system architecture, data communication, processing, visualization, and evidence.
 
 **Suggested speaking time:** 30 seconds
 
 ## Slide 5
 
-**Slide title:** InfluxDB Cloud, Grafana, and Testing Evidence
+**Slide title:** AI Coach, Eco Quest, and Chatbot
 
-**Main message:** Cloud storage and dashboards make the monitoring result visible, traceable, and testable.
+**Core points:**
+- AI Coach calculates anomaly score, shift probability, risk probability, and confidence.
+- Fixed-weight neural network runs inside Node-RED Function nodes.
+- Eco Quest compares appliance load size with the cleanest forecast window.
+- Login-gated chatbot explains current metrics and low-carbon decisions.
+- Project fallback keeps chatbot answers usable if the local model is unavailable.
 
-**Bullet points:**
-- InfluxDB receives structured points with device tags and measured fields.
-- Grafana shows live gauges, historical trends, thresholds, and alert panels.
-- Tests cover normal, high-temperature, high-humidity, and invalid-data cases.
-- Evidence should show serial output, InfluxDB records, and Grafana updates.
+**Recommended evidence screenshot placeholder:** `[Insert screenshot: AI Coach page, Eco Quest planner, or chatbot login/chat panel]`
 
-**Evidence screenshot placeholder:** `[Insert screenshot: InfluxDB Data Explorer plus Grafana dashboard panels]`
+**Speaker notes:** Explain how the project adds user-facing intelligence without depending on heavy cloud AI. Keep the focus on how AI outputs support the energy decision rather than replacing the dashboard metrics.
 
-**Speaker notes:** Use this slide as the main proof slide. Point to the screenshots and connect each one to a tested part of the pipeline.
-
-**Suggested speaking time:** 35 seconds
+**Suggested speaking time:** 30 seconds
 
 ## Slide 6
 
-**Slide title:** Results, Limitations, and Conclusion
+**Slide title:** Results, Tests, and Limits
 
-**Main message:** The project demonstrates a complete IoT pipeline from sensing to cloud-based decision monitoring.
+**Core points:**
+- Demonstrates end-to-end IoT monitoring from data source to dashboard.
+- Tests should confirm refresh, API status, charts, recommendations, alerts, and debug output.
+- Login, chatbot fallback, Eco Quest, and profile/logout should also be checked.
+- Limits include public API dependency, network availability, and demo-level authentication.
+- Future work could add physical power sensors and production Node-RED authentication.
 
-**Bullet points:**
-- Results show live data collection and dashboard monitoring.
-- Repurposed outputs help users understand risk and response.
-- Limitations include DHT22 accuracy, WiFi dependency, and limited sensor types.
-- Future work could add more sensors, calibration, and automated alerts.
-- Conclusion: the system turns simple environmental data into practical decisions.
+**Recommended evidence screenshot placeholder:** `[Insert screenshot: evidence checklist, successful refresh, or final dashboard state]`
 
-**Evidence screenshot placeholder:** `[Insert screenshot: final test checklist, successful upload log, or completed dashboard]`
+**Speaker notes:** Close by linking the result back to the project goal: raw grid data becomes actionable energy guidance. Mention limitations honestly and show how the design can be extended.
 
-**Speaker notes:** Close by summarizing the value: the system collects data, checks reliability, uploads it to the cloud, and presents decisions clearly in Grafana.
-
-**Suggested speaking time:** 20 seconds
+**Suggested speaking time:** 30 seconds

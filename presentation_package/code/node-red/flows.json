@@ -1,0 +1,1989 @@
+[
+  {
+    "id": "tab_energy_monitor",
+    "type": "tab",
+    "label": "Energy Monitor",
+    "disabled": false,
+    "info": "# Energy Monitor\n\nRaspberry Pi hosted Node-RED monitoring system for low-carbon energy decisions.\n\nArchitecture:\nRaspberry Pi (Node-RED runtime) -> HTTPS REST requests -> NESO Carbon Intensity API -> Function processing -> Dashboard 2.0 -> notifications and decision support.\n\nThe project shows raw API data, communication status, processed metrics, trend charts, status, alerts, and monitoring value for flexible-load scheduling."
+  },
+  {
+    "id": "comment_readme",
+    "type": "comment",
+    "z": "tab_energy_monitor",
+    "name": "How to run",
+    "info": "Assessment-aligned project evidence:\n1. Raspberry Pi hosts Node-RED at 192.168.100.73:1880.\n2. Node-RED calls NESO Carbon Intensity API using HTTPS REST GET.\n3. The flow records endpoint status, latency, records received, and last update time.\n4. Raw data is repurposed into risk level, low-carbon index, renewable share, best load window, CO2 saving, and recommendation.\n5. Dashboard 2.0 shows raw data, processed data, trend, status, alerts, and monitoring value.",
+    "x": 170,
+    "y": 60,
+    "wires": []
+  },
+  {
+    "id": "inject_refresh",
+    "type": "inject",
+    "z": "tab_energy_monitor",
+    "name": "Refresh every 10 minutes",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "600",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1",
+    "topic": "refresh",
+    "payload": "",
+    "payloadType": "date",
+    "x": 180,
+    "y": 140,
+    "wires": [
+      [
+        "fn_build_requests"
+      ]
+    ]
+  },
+  {
+    "id": "fn_build_requests",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "Build NESO API requests",
+    "func": "const base = \"https://api.carbonintensity.org.uk\";\nconst rounded = new Date();\nrounded.setUTCSeconds(0, 0);\nrounded.setUTCMilliseconds(0);\nrounded.setUTCMinutes(rounded.getUTCMinutes() < 30 ? 0 : 30);\nconst from = rounded.toISOString().slice(0, 16) + \"Z\";\nconst headers = { Accept: \"application/json\" };\nconst batch = Date.now().toString();\n\nfunction request(topic, path, index) {\n    return {\n        topic,\n        url: base + path,\n        endpoint: path,\n        method: \"GET\",\n        headers,\n        batch,\n        requestFrom: from,\n        requestStartedAt: Date.now(),\n        parts: { id: batch, type: \"object\", key: topic, index, count: 3 }\n    };\n}\n\nreturn [\n    request(\"intensity\", \"/intensity\", 0),\n    request(\"generation\", \"/generation\", 1),\n    request(\"forecast\", \"/intensity/\" + from + \"/fw24h\", 2)\n];",
+    "outputs": 3,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 430,
+    "y": 140,
+    "wires": [
+      [
+        "http_intensity"
+      ],
+      [
+        "http_generation"
+      ],
+      [
+        "http_forecast"
+      ]
+    ]
+  },
+  {
+    "id": "http_intensity",
+    "type": "http request",
+    "z": "tab_energy_monitor",
+    "name": "GET current intensity",
+    "method": "GET",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": true,
+    "headers": [],
+    "x": 700,
+    "y": 80,
+    "wires": [
+      [
+        "fn_tag_api_response"
+      ]
+    ]
+  },
+  {
+    "id": "http_generation",
+    "type": "http request",
+    "z": "tab_energy_monitor",
+    "name": "GET generation mix",
+    "method": "GET",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": true,
+    "headers": [],
+    "x": 700,
+    "y": 140,
+    "wires": [
+      [
+        "fn_tag_api_response"
+      ]
+    ]
+  },
+  {
+    "id": "http_forecast",
+    "type": "http request",
+    "z": "tab_energy_monitor",
+    "name": "GET 24h forecast",
+    "method": "GET",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": true,
+    "headers": [],
+    "x": 690,
+    "y": 200,
+    "wires": [
+      [
+        "fn_tag_api_response"
+      ]
+    ]
+  },
+  {
+    "id": "fn_tag_api_response",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "Attach API communication metadata",
+    "func": "const body = msg.payload;\nconst statusCode = Number(msg.statusCode);\nconst latencyMs = typeof msg.requestStartedAt === \"number\" ? Date.now() - msg.requestStartedAt : null;\n\nmsg.payload = {\n    body,\n    statusCode: Number.isFinite(statusCode) ? statusCode : null,\n    ok: Number.isFinite(statusCode) ? statusCode >= 200 && statusCode < 300 : Boolean(body),\n    endpoint: msg.endpoint || msg.url || \"\",\n    url: msg.url || \"\",\n    method: msg.method || \"GET\",\n    protocol: \"HTTPS REST API\",\n    requestFrom: msg.requestFrom,\n    receivedAt: new Date().toISOString(),\n    latencyMs,\n    recordCount: Array.isArray(body && body.data) ? body.data.length : (body && body.data ? 1 : 0)\n};\n\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 920,
+    "y": 80,
+    "wires": [
+      [
+        "join_api"
+      ]
+    ]
+  },
+  {
+    "id": "join_api",
+    "type": "join",
+    "z": "tab_energy_monitor",
+    "name": "Join API responses by batch",
+    "mode": "auto",
+    "build": "object",
+    "property": "payload",
+    "propertyType": "msg",
+    "key": "topic",
+    "joiner": "\\n",
+    "joinerType": "str",
+    "useparts": false,
+    "accumulate": false,
+    "timeout": "30",
+    "count": "3",
+    "reduceRight": false,
+    "reduceExp": "",
+    "reduceInit": "",
+    "reduceInitType": "",
+    "reduceFixup": "",
+    "x": 1160,
+    "y": 140,
+    "wires": [
+      [
+        "fn_derive_metrics"
+      ]
+    ]
+  },
+  {
+    "id": "fn_derive_metrics",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "Derive monitoring outputs",
+    "func": "function escapeHtml(value) {\n    return String(value === null || value === undefined ? \"\" : value)\n        .replace(/&/g, \"&amp;\")\n        .replace(/</g, \"&lt;\")\n        .replace(/>/g, \"&gt;\")\n        .replace(/\"/g, \"&quot;\");\n}\n\nfunction table(headers, rows) {\n    const cellStyle = \"text-align:left; vertical-align:top; padding:4px; border-bottom:1px solid #e2e8f0; overflow-wrap:anywhere; word-break:break-word\";\n    return \"<table style='width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px'>\" +\n        \"<thead><tr>\" + headers.map(header => \"<th style='\" + cellStyle + \"; border-bottom:1px solid #cbd5e1'>\" + escapeHtml(header) + \"</th>\").join(\"\") + \"</tr></thead>\" +\n        \"<tbody>\" + rows.map(row => \"<tr>\" + row.map(cell => \"<td style='\" + cellStyle + \"'>\" + cell + \"</td>\").join(\"\") + \"</tr>\").join(\"\") + \"</tbody></table>\";\n}\n\nfunction architectureHtml(status) {\n    return \"<h3>System architecture</h3>\" +\n        \"<p><b>Application:</b> Low-carbon smart energy monitoring for flexible loads such as EV charging, washing, pumping, or batch processing.</p>\" +\n        table([\"Layer\", \"Implementation\"], [\n            [\"Raspberry Pi\", \"Hosts Node-RED at <b>192.168.100.73:1880</b>\"],\n            [\"Data source\", \"NESO Carbon Intensity public cloud API\"],\n            [\"Communication\", \"HTTPS REST GET every 10 minutes plus manual refresh\"],\n            [\"Processing\", \"Node-RED Function nodes calculate risk, index, forecast window, CO2 saving, and recommendation\"],\n            [\"Dashboard\", \"Dashboard 2.0 gauges, trend chart, status, raw data, decision support, and alerts\"],\n            [\"Current status\", \"<b>\" + escapeHtml(status) + \"</b>\"]\n        ]);\n}\n\nfunction unavailable(reason) {\n    const text = \"Energy data unavailable: \" + reason;\n    const riskMsg = { payload: \"Data unavailable\", ui_update: { color: \"#b91c1c\", label: \"Risk level\" } };\n    const tableMsg = { payload: \"<p>Data unavailable. Check API/network.</p>\" };\n    const chartMsg = { payload: [], action: \"replace\", topic: \"Forecast\" };\n    const bestMsg = { payload: \"<h3>Best flexible-load window</h3><p>Data unavailable. Check API connectivity and try the manual refresh inject node.</p>\" };\n    const recMsg = { payload: \"<h3>Energy decision</h3><p>Data unavailable. Do not start automated flexible loads until fresh carbon-intensity data is restored.</p>\" };\n    const notifyMsg = { payload: text, ui_update: { color: \"#b91c1c\", position: \"top right\", displayTime: 8, allowDismiss: true } };\n    const debugMsg = { payload: { status: \"error\", reason, received: Object.keys(msg.payload || {}) } };\n    const architectureMsg = { payload: architectureHtml(\"API/data unavailable\") };\n    const communicationMsg = { payload: \"<h3>Data source and communication</h3><p>\" + escapeHtml(text) + \"</p>\" };\n    const rawMsg = { payload: \"<h3>Raw data snapshot</h3><p>No valid raw API data was available for this refresh.</p>\" };\n    const processingMsg = { payload: \"<h3>Repurposing logic</h3><p>Processing is paused because one or more required API responses are missing or invalid.</p>\" };\n    const ecoQuestMsg = { topic: \"energy.error\", payload: { error: text } };\n    return [null, null, riskMsg, tableMsg, chartMsg, bestMsg, recMsg, notifyMsg, debugMsg, architectureMsg, communicationMsg, rawMsg, processingMsg, ecoQuestMsg];\n}\n\nfunction asNumber(value) {\n    const number = Number(value);\n    return Number.isFinite(number) ? number : null;\n}\n\nfunction round(value, places) {\n    const factor = Math.pow(10, places || 0);\n    return Math.round(value * factor) / factor;\n}\n\nfunction formatUtc(milliseconds) {\n    return new Date(milliseconds).toISOString().replace(\"T\", \" \").slice(0, 16) + \" UTC\";\n}\n\nfunction titleCase(value) {\n    return String(value || \"\").replace(/-/g, \" \").replace(/\\b\\w/g, char => char.toUpperCase());\n}\n\nfunction classifyCarbon(value) {\n    if (value <= 100) {\n        return { key: \"low\", label: \"Low carbon\", color: \"#15803d\", severity: 0 };\n    }\n    if (value <= 200) {\n        return { key: \"normal\", label: \"Normal\", color: \"#047857\", severity: 1 };\n    }\n    if (value <= 300) {\n        return { key: \"elevated\", label: \"Elevated\", color: \"#b45309\", severity: 2 };\n    }\n    return { key: \"high\", label: \"High risk\", color: \"#b91c1c\", severity: 3 };\n}\n\nfunction unwrap(result) {\n    return result && result.body ? result.body : result;\n}\n\nfunction metaRow(label, result) {\n    const status = result && result.statusCode ? result.statusCode : \"received\";\n    const latency = result && Number.isFinite(result.latencyMs) ? result.latencyMs + \" ms\" : \"-\";\n    const records = result && Number.isFinite(result.recordCount) ? result.recordCount : \"-\";\n    return [\n        escapeHtml(label),\n        escapeHtml((result && result.protocol) || \"HTTPS REST API\"),\n        escapeHtml((result && result.endpoint) || \"-\"),\n        escapeHtml(status),\n        escapeHtml(latency),\n        escapeHtml(records)\n    ];\n}\n\ntry {\n    const bundle = msg.payload || {};\n    const intensityResult = bundle.intensity;\n    const generationResult = bundle.generation;\n    const forecastResult = bundle.forecast;\n    const intensityPayload = unwrap(intensityResult);\n    const generationPayload = unwrap(generationResult);\n    const forecastPayload = unwrap(forecastResult);\n\n    if (!intensityPayload || !generationPayload || !forecastPayload) {\n        throw new Error(\"missing one or more API responses\");\n    }\n\n    const intensityRecord = Array.isArray(intensityPayload.data) ? intensityPayload.data[0] : null;\n    if (!intensityRecord || !intensityRecord.intensity) {\n        throw new Error(\"current intensity response has no usable intensity record\");\n    }\n\n    const actual = asNumber(intensityRecord.intensity.actual);\n    const forecastCurrent = asNumber(intensityRecord.intensity.forecast);\n    const currentValue = actual !== null ? actual : forecastCurrent;\n    if (currentValue === null) {\n        throw new Error(\"current carbon intensity is not numeric\");\n    }\n\n    const generationData = Array.isArray(generationPayload.data) ? generationPayload.data[0] : generationPayload.data;\n    const generationMix = generationData && Array.isArray(generationData.generationmix) ? generationData.generationmix : null;\n    if (!generationMix) {\n        throw new Error(\"generation mix response has no usable generationmix array\");\n    }\n\n    const forecastRows = Array.isArray(forecastPayload.data) ? forecastPayload.data : [];\n    const points = forecastRows.map(row => {\n        const value = row && row.intensity ? asNumber(row.intensity.actual !== null && row.intensity.actual !== undefined ? row.intensity.actual : row.intensity.forecast) : null;\n        return {\n            time: Date.parse(row.from),\n            value,\n            index: row && row.intensity ? row.intensity.index : \"unknown\"\n        };\n    }).filter(point => point.value !== null && Number.isFinite(point.time)).slice(0, 48);\n\n    if (points.length === 0) {\n        throw new Error(\"24h forecast response has no usable forecast periods\");\n    }\n\n    const best = points.reduce((winner, point) => point.value < winner.value ? point : winner, points[0]);\n    const risk = classifyCarbon(currentValue);\n    const apiIndex = intensityRecord.intensity.index || \"unknown\";\n    const lowCarbonIndex = Math.max(0, Math.min(100, Math.round(100 - currentValue / 4)));\n    const renewableFuels = [\"wind\", \"solar\", \"hydro\", \"biomass\"];\n    const lowCarbonFuels = renewableFuels.concat([\"nuclear\"]);\n\n    function fuelShare(fuels) {\n        return generationMix.reduce((total, row) => {\n            const fuel = String(row.fuel || \"\").toLowerCase();\n            return fuels.includes(fuel) ? total + (asNumber(row.perc) || 0) : total;\n        }, 0);\n    }\n\n    function categoryFor(fuel) {\n        const key = String(fuel || \"\").toLowerCase();\n        if (renewableFuels.includes(key)) {\n            return \"Renewable\";\n        }\n        if (key === \"nuclear\") {\n            return \"Low carbon\";\n        }\n        if (key === \"gas\" || key === \"coal\" || key === \"oil\") {\n            return \"Fossil\";\n        }\n        return \"Other/imports\";\n    }\n\n    const renewableShare = round(fuelShare(renewableFuels), 1);\n    const lowCarbonShare = round(fuelShare(lowCarbonFuels), 1);\n    const savingPerKwh = Math.max(0, round(currentValue - best.value, 0));\n    const source = actual !== null ? \"actual\" : \"forecast\";\n\n    let decision;\n    let advice;\n    if (currentValue <= 100 || savingPerKwh <= 10) {\n        decision = \"Run flexible loads now\";\n        advice = \"Carbon intensity is already low or close to the best forecast window.\";\n    } else if (savingPerKwh >= 25) {\n        decision = \"Delay flexible loads\";\n        advice = \"Shift non-urgent loads such as charging, washing, pumping, or batch processing to the best forecast window.\";\n    } else {\n        decision = \"Monitor before starting large loads\";\n        advice = \"The forecast improvement is modest, so delay only loads that are easy to move.\";\n    }\n\n    const carbonGaugeMsg = {\n        payload: round(currentValue, 0),\n        ui_update: {\n            label: \"Current carbon intensity\",\n            min: 0,\n            max: 500,\n            units: \"gCO2/kWh\",\n            segments: [\n                { from: 0, color: \"#22c55e\" },\n                { from: 100, color: \"#84cc16\" },\n                { from: 200, color: \"#f59e0b\" },\n                { from: 300, color: \"#ef4444\" }\n            ]\n        }\n    };\n\n    const indexGaugeMsg = {\n        payload: lowCarbonIndex,\n        ui_update: {\n            label: \"Low-carbon index\",\n            min: 0,\n            max: 100,\n            units: \"0-100\",\n            segments: [\n                { from: 0, color: \"#ef4444\" },\n                { from: 40, color: \"#f59e0b\" },\n                { from: 70, color: \"#22c55e\" }\n            ]\n        }\n    };\n\n    const riskMsg = {\n        payload: risk.label + \" | \" + round(currentValue, 0) + \" gCO2/kWh | Low-carbon supply: \" + lowCarbonShare + \"%\",\n        ui_update: {\n            color: risk.color,\n            label: \"Risk level\"\n        }\n    };\n\n    const generationRows = generationMix.map(row => ({\n        fuel: titleCase(row.fuel),\n        share_percent: round(asNumber(row.perc) || 0, 1),\n        category: categoryFor(row.fuel)\n    })).sort((a, b) => b.share_percent - a.share_percent);\n\n    const tableMsg = {\n        payload: table([\"Fuel\", \"Share\", \"Category\"], generationRows.map(row => [\n            escapeHtml(row.fuel),\n            \"<span style='float:right'>\" + escapeHtml(row.share_percent) + \"%</span>\",\n            escapeHtml(row.category)\n        ]))\n    };\n\n    const chartMsg = {\n        topic: \"Forecast\",\n        action: \"replace\",\n        payload: points.map(point => ({\n            time: point.time,\n            value: round(point.value, 0)\n        }))\n    };\n\n    const bestMsg = {\n        payload: \"<h3>Best flexible-load window</h3><p><b>\" + formatUtc(best.time) + \"</b> at <b>\" + round(best.value, 0) + \" gCO2/kWh</b>.</p><p>Potential saving versus now: <b>\" + savingPerKwh + \" gCO2 per shifted kWh</b>.</p>\"\n    };\n\n    const recMsg = {\n        payload: \"<h3>Energy decision: \" + escapeHtml(decision) + \"</h3><p>\" + escapeHtml(advice) + \"</p><p>Current intensity: <b>\" + round(currentValue, 0) + \" gCO2/kWh</b>. Renewable share: <b>\" + renewableShare + \"%</b>. Low-carbon share: <b>\" + lowCarbonShare + \"%</b>.</p>\"\n    };\n\n    const architectureMsg = { payload: architectureHtml(\"running\") };\n    const communicationMsg = {\n        payload: \"<h3>Data source and communication</h3><p><b>Cloud source:</b> NESO Carbon Intensity API. <b>Protocol:</b> HTTPS REST GET. <b>Refresh:</b> every 10 minutes.</p>\" +\n            table([\"Feed\", \"Protocol\", \"Endpoint\", \"HTTP\", \"Latency\", \"Records\"], [\n                metaRow(\"Current intensity\", intensityResult),\n                metaRow(\"Generation mix\", generationResult),\n                metaRow(\"24h forecast\", forecastResult)\n            ]) +\n            \"<p><b>Last update:</b> \" + escapeHtml((intensityResult && intensityResult.receivedAt) || new Date().toISOString()) + \"</p>\"\n    };\n\n    const rawMsg = {\n        payload: \"<h3>Raw data snapshot</h3>\" + table([\"Raw field\", \"Value\"], [\n            [\"Current period\", escapeHtml((intensityRecord.from || \"-\") + \" to \" + (intensityRecord.to || \"-\"))],\n            [\"Actual carbon intensity\", escapeHtml(actual !== null ? actual + \" gCO2/kWh\" : \"not supplied\")],\n            [\"Forecast carbon intensity\", escapeHtml(forecastCurrent !== null ? forecastCurrent + \" gCO2/kWh\" : \"not supplied\")],\n            [\"API carbon index\", escapeHtml(apiIndex)],\n            [\"Forecast periods received\", escapeHtml(forecastRows.length)],\n            [\"Generation fuels received\", escapeHtml(generationMix.length)],\n            [\"Top generation source\", escapeHtml(generationRows[0].fuel + \" \" + generationRows[0].share_percent + \"%\")]\n        ])\n    };\n\n    const processingMsg = {\n        payload: \"<h3>Data repurposing logic</h3>\" + table([\"Derived output\", \"How it is calculated\", \"Current result\"], [\n            [\"Risk level\", \"Threshold classification: <=100 low, <=200 normal, <=300 elevated, >300 high\", escapeHtml(risk.label)],\n            [\"Low-carbon index\", \"clamp(100 - carbonIntensity / 4, 0, 100)\", escapeHtml(lowCarbonIndex + \" / 100\")],\n            [\"Renewable share\", \"wind + solar + hydro + biomass\", escapeHtml(renewableShare + \"%\")],\n            [\"Low-carbon supply\", \"renewables + nuclear\", escapeHtml(lowCarbonShare + \"%\")],\n            [\"Best load window\", \"minimum carbon-intensity period in the next 24h forecast\", escapeHtml(formatUtc(best.time))],\n            [\"CO2 saving\", \"current intensity - best forecast intensity for each shifted kWh\", escapeHtml(savingPerKwh + \" gCO2/kWh\")],\n            [\"Recommendation\", \"run now, delay, or monitor based on intensity and saving opportunity\", escapeHtml(decision)]\n        ])\n    };\n\n    const notifyMsg = risk.severity >= 3 ? {\n        payload: \"High carbon-risk alert: \" + round(currentValue, 0) + \" gCO2/kWh. Recommended action: delay flexible loads until \" + formatUtc(best.time) + \".\",\n        ui_update: { color: risk.color, position: \"top right\", displayTime: 8, allowDismiss: true }\n    } : null;\n\n    const debugMsg = {\n        payload: {\n            status: \"ok\",\n            updatedAt: new Date().toISOString(),\n            currentCarbonIntensity: round(currentValue, 0),\n            source,\n            apiIndex,\n            risk: risk.label,\n            lowCarbonIndex,\n            renewableShare,\n            lowCarbonShare,\n            bestWindowUtc: formatUtc(best.time),\n            bestWindowCarbonIntensity: round(best.value, 0),\n            savingPerShiftedKwh: savingPerKwh,\n            decision,\n            currentValue,\n            bestValue: best.value,\n            bestTime: best.time\n        }\n    };\n\n    const latestMetrics = {\n        currentValue,\n        bestValue: best.value,\n        bestTime: best.time,\n        lowCarbonIndex,\n        renewableShare,\n        lowCarbonShare,\n        savingPerKwh,\n        forecastValues: points.map(point => round(point.value, 0)),\n        forecastMin: round(Math.min.apply(null, points.map(point => point.value)), 0),\n        forecastMax: round(Math.max.apply(null, points.map(point => point.value)), 0),\n        decision,\n        risk: risk.label,\n        updatedAt: new Date().toISOString()\n    };\n    if (flow && typeof flow.set === \"function\") {\n        flow.set(\"energyLatest\", latestMetrics);\n    }\n    const ecoQuestMsg = { topic: \"energy.refresh\", payload: latestMetrics };\n\n    return [carbonGaugeMsg, indexGaugeMsg, riskMsg, tableMsg, chartMsg, bestMsg, recMsg, notifyMsg, debugMsg, architectureMsg, communicationMsg, rawMsg, processingMsg, ecoQuestMsg];\n} catch (err) {\n    return unavailable(err.message);\n}",
+    "outputs": 14,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1420,
+    "y": 140,
+    "wires": [
+      [
+        "ui_gauge_carbon"
+      ],
+      [
+        "ui_gauge_index"
+      ],
+      [
+        "ui_text_risk"
+      ],
+      [
+        "ui_table_generation"
+      ],
+      [
+        "ui_chart_forecast"
+      ],
+      [
+        "ui_markdown_best"
+      ],
+      [
+        "ui_markdown_recommendation"
+      ],
+      [
+        "ui_notification_alert"
+      ],
+      [
+        "debug_derived"
+      ],
+      [
+        "ui_text_architecture"
+      ],
+      [
+        "ui_text_communication"
+      ],
+      [
+        "ui_text_raw_data"
+      ],
+      [
+        "ui_text_processing_logic"
+      ],
+      [
+        "fn_ai_intelligence"
+      ]
+    ]
+  },
+  {
+    "id": "catch_energy_errors",
+    "type": "catch",
+    "z": "tab_energy_monitor",
+    "name": "Catch API/processing errors",
+    "scope": [
+      "fn_build_requests",
+      "http_intensity",
+      "http_generation",
+      "http_forecast",
+      "join_api",
+      "fn_derive_metrics",
+      "fn_tag_api_response",
+      "fn_ai_intelligence"
+    ],
+    "uncaught": false,
+    "x": 920,
+    "y": 300,
+    "wires": [
+      [
+        "fn_error_to_dashboard"
+      ]
+    ]
+  },
+  {
+    "id": "fn_error_to_dashboard",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "Show unavailable state",
+    "func": "const source = msg.error && msg.error.source && msg.error.source.name ? msg.error.source.name : \"Energy Monitor\";\nconst detail = msg.error && msg.error.message ? msg.error.message : \"Unknown error\";\nconst text = \"Energy data unavailable: \" + source + \" - \" + detail;\nconst riskMsg = { payload: \"Data unavailable\", ui_update: { color: \"#b91c1c\", label: \"Risk level\" } };\nconst tableMsg = { payload: \"<p>Data unavailable. Check API/network.</p>\" };\nconst chartMsg = { payload: [], action: \"replace\", topic: \"Forecast\" };\nconst bestMsg = { payload: \"<h3>Best flexible-load window</h3><p>Data unavailable. Check the Node-RED debug sidebar and API connectivity.</p>\" };\nconst recMsg = { payload: \"<h3>Energy decision</h3><p>Data unavailable. Do not start automated flexible loads until fresh carbon-intensity data is restored.</p>\" };\nconst notifyMsg = { payload: text, ui_update: { color: \"#b91c1c\", position: \"top right\", displayTime: 8, allowDismiss: true } };\nconst debugMsg = { payload: { status: \"error\", source, detail } };\nconst architectureMsg = { payload: \"<h3>System architecture</h3><p>Raspberry Pi hosts Node-RED at 192.168.100.73:1880. Node-RED uses HTTPS REST calls to NESO Carbon Intensity API, then processes the data into dashboard decisions and alerts.</p><p><b>Status:</b> data unavailable.</p>\" };\nconst communicationMsg = { payload: \"<h3>Data source and communication</h3><p>\" + text + \"</p>\" };\nconst rawMsg = { payload: \"<h3>Raw data snapshot</h3><p>No valid raw API data is available for this refresh.</p>\" };\nconst processingMsg = { payload: \"<h3>Data repurposing logic</h3><p>Risk, index, best window, saving, and recommendation calculations are paused until valid API data returns.</p>\" };\nif (flow && typeof flow.set === \"function\") {\n    flow.set(\"energyLatest\", null);\n}\nconst ecoQuestMsg = { topic: \"energy.error\", payload: { error: text } };\nreturn [null, null, riskMsg, tableMsg, chartMsg, bestMsg, recMsg, notifyMsg, debugMsg, architectureMsg, communicationMsg, rawMsg, processingMsg, ecoQuestMsg];",
+    "outputs": 14,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1190,
+    "y": 300,
+    "wires": [
+      [
+        "ui_gauge_carbon"
+      ],
+      [
+        "ui_gauge_index"
+      ],
+      [
+        "ui_text_risk"
+      ],
+      [
+        "ui_table_generation"
+      ],
+      [
+        "ui_chart_forecast"
+      ],
+      [
+        "ui_markdown_best"
+      ],
+      [
+        "ui_markdown_recommendation"
+      ],
+      [
+        "ui_notification_alert"
+      ],
+      [
+        "debug_derived"
+      ],
+      [
+        "ui_text_architecture"
+      ],
+      [
+        "ui_text_communication"
+      ],
+      [
+        "ui_text_raw_data"
+      ],
+      [
+        "ui_text_processing_logic"
+      ],
+      [
+        "fn_ai_intelligence"
+      ]
+    ]
+  },
+  {
+    "id": "debug_derived",
+    "type": "debug",
+    "z": "tab_energy_monitor",
+    "name": "derived outputs",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 1510,
+    "y": 320,
+    "wires": []
+  },
+  {
+    "id": "ui_gauge_carbon",
+    "type": "ui-gauge",
+    "z": "tab_energy_monitor",
+    "name": "Current carbon intensity",
+    "group": "ui_group_current",
+    "order": 1,
+    "value": "payload",
+    "valueType": "msg",
+    "width": "3",
+    "height": 3,
+    "gtype": "gauge-half",
+    "gstyle": "rounded",
+    "title": "Current carbon intensity",
+    "alwaysShowTitle": false,
+    "floatingTitlePosition": "top-left",
+    "units": "gCO2/kWh",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "from": "0",
+        "color": "#22c55e",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "100",
+        "color": "#84cc16",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "200",
+        "color": "#f59e0b",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "300",
+        "color": "#ef4444",
+        "text": "",
+        "textType": "value"
+      }
+    ],
+    "min": 0,
+    "max": 500,
+    "sizeThickness": 16,
+    "sizeGap": 4,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "x": 1510,
+    "y": 60,
+    "wires": []
+  },
+  {
+    "id": "ui_gauge_index",
+    "type": "ui-gauge",
+    "z": "tab_energy_monitor",
+    "name": "Low-carbon index",
+    "group": "ui_group_current",
+    "order": 2,
+    "value": "payload",
+    "valueType": "msg",
+    "width": "3",
+    "height": 3,
+    "gtype": "gauge-half",
+    "gstyle": "rounded",
+    "title": "Low-carbon index",
+    "alwaysShowTitle": false,
+    "floatingTitlePosition": "top-left",
+    "units": "0-100",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "from": "0",
+        "color": "#ef4444",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "40",
+        "color": "#f59e0b",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "70",
+        "color": "#22c55e",
+        "text": "",
+        "textType": "value"
+      }
+    ],
+    "min": 0,
+    "max": 100,
+    "sizeThickness": 16,
+    "sizeGap": 4,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "x": 1490,
+    "y": 100,
+    "wires": []
+  },
+  {
+    "id": "ui_text_risk",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_current",
+    "order": 3,
+    "width": "6",
+    "height": "2",
+    "name": "Risk level",
+    "label": "Risk level",
+    "format": "{{msg.payload}}",
+    "layout": "row-spread",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#334155",
+    "wrapText": true,
+    "className": "",
+    "x": 1470,
+    "y": 140,
+    "wires": []
+  },
+  {
+    "id": "ui_markdown_best",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_decision",
+    "name": "Best flexible-load window",
+    "order": 1,
+    "width": "6",
+    "height": "2",
+    "className": "",
+    "x": 1530,
+    "y": 220,
+    "wires": [
+      []
+    ],
+    "label": "Best flexible-load window",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true
+  },
+  {
+    "id": "ui_markdown_recommendation",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_decision",
+    "name": "Energy decision",
+    "order": 2,
+    "width": "6",
+    "height": "3",
+    "className": "",
+    "x": 1510,
+    "y": 260,
+    "wires": [
+      []
+    ],
+    "label": "Energy decision",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true
+  },
+  {
+    "id": "ui_chart_forecast",
+    "type": "ui-chart",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_forecast",
+    "name": "24h carbon intensity forecast",
+    "label": "24h Carbon Intensity Forecast",
+    "order": 1,
+    "chartType": "line",
+    "category": "Forecast",
+    "categoryType": "str",
+    "xAxisLabel": "Time (UTC)",
+    "xAxisProperty": "time",
+    "xAxisPropertyType": "property",
+    "xAxisType": "time",
+    "xAxisFormat": "{HH}:{mm}",
+    "xAxisFormatType": "custom",
+    "yAxisLabel": "gCO2/kWh",
+    "yAxisProperty": "value",
+    "yAxisPropertyType": "property",
+    "ymin": "0",
+    "ymax": "",
+    "bins": 10,
+    "action": "replace",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 3,
+    "showLegend": false,
+    "removeOlder": "0",
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0f766e",
+      "#0891b2",
+      "#f59e0b",
+      "#ef4444",
+      "#6366f1",
+      "#14b8a6",
+      "#84cc16",
+      "#f97316",
+      "#64748b"
+    ],
+    "textColor": [
+      "#334155"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#cbd5e1"
+    ],
+    "gridColorDefault": true,
+    "width": "12",
+    "height": 6,
+    "className": "",
+    "interpolation": "linear",
+    "x": 1510,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "ui_table_generation",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_generation",
+    "name": "Generation mix",
+    "label": "Generation Mix",
+    "order": 1,
+    "width": "12",
+    "height": "5",
+    "x": 1490,
+    "y": 180,
+    "wires": [],
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true
+  },
+  {
+    "id": "ui_notification_alert",
+    "type": "ui-notification",
+    "z": "tab_energy_monitor",
+    "ui": "ui_base_energy",
+    "position": "top right",
+    "colorDefault": false,
+    "color": "#b91c1c",
+    "displayTime": "8",
+    "showCountdown": true,
+    "outputs": 0,
+    "allowDismiss": true,
+    "dismissText": "Close",
+    "allowConfirm": false,
+    "confirmText": "Confirm",
+    "raw": false,
+    "className": "",
+    "name": "Alerts",
+    "x": 1510,
+    "y": 280,
+    "wires": []
+  },
+  {
+    "id": "ui_text_processing_logic",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_evidence",
+    "order": 2,
+    "width": "6",
+    "height": "5",
+    "name": "Data repurposing logic",
+    "label": "Data repurposing logic",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true,
+    "className": "",
+    "x": 1720,
+    "y": 480,
+    "wires": []
+  },
+  {
+    "id": "ui_text_ai_model_card",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_ai_coach",
+    "order": 4,
+    "width": "12",
+    "height": "4",
+    "name": "Model card",
+    "label": "Model card",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true,
+    "className": "",
+    "x": 1580,
+    "y": 460,
+    "wires": []
+  },
+  {
+    "id": "ui_text_ai_coach",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_ai_coach",
+    "order": 3,
+    "width": "6",
+    "height": "4",
+    "name": "AI Coach",
+    "label": "AI Coach",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true,
+    "className": "",
+    "x": 1580,
+    "y": 420,
+    "wires": []
+  },
+  {
+    "id": "ui_gauge_ai_anomaly",
+    "type": "ui-gauge",
+    "z": "tab_energy_monitor",
+    "name": "ML anomaly score",
+    "group": "ui_group_ai_coach",
+    "order": 2,
+    "value": "payload",
+    "valueType": "msg",
+    "width": "3",
+    "height": 3,
+    "gtype": "gauge-half",
+    "gstyle": "rounded",
+    "title": "ML anomaly score",
+    "alwaysShowTitle": false,
+    "floatingTitlePosition": "top-left",
+    "units": "%",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "from": "0",
+        "color": "#34c759",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "45",
+        "color": "#ff9f0a",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "70",
+        "color": "#ff3b30",
+        "text": "",
+        "textType": "value"
+      }
+    ],
+    "min": 0,
+    "max": 100,
+    "sizeThickness": 16,
+    "sizeGap": 4,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "x": 1560,
+    "y": 380,
+    "wires": []
+  },
+  {
+    "id": "ui_gauge_ai_shift",
+    "type": "ui-gauge",
+    "z": "tab_energy_monitor",
+    "name": "AI shift probability",
+    "group": "ui_group_ai_coach",
+    "order": 1,
+    "value": "payload",
+    "valueType": "msg",
+    "width": "3",
+    "height": 3,
+    "gtype": "gauge-half",
+    "gstyle": "rounded",
+    "title": "AI shift probability",
+    "alwaysShowTitle": false,
+    "floatingTitlePosition": "top-left",
+    "units": "%",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "from": "0",
+        "color": "#94a3b8",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "40",
+        "color": "#0a84ff",
+        "text": "",
+        "textType": "value"
+      },
+      {
+        "from": "70",
+        "color": "#34c759",
+        "text": "",
+        "textType": "value"
+      }
+    ],
+    "min": 0,
+    "max": 100,
+    "sizeThickness": 16,
+    "sizeGap": 4,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "x": 1560,
+    "y": 340,
+    "wires": []
+  },
+  {
+    "id": "ui_button_appliance_custom",
+    "type": "ui-button",
+    "z": "tab_energy_monitor",
+    "name": "Select Custom",
+    "label": "Custom",
+    "group": "ui_group_eco_quest",
+    "order": 5,
+    "width": "2",
+    "height": "1",
+    "emulateClick": false,
+    "tooltip": "Use Custom in the Eco Quest what-if calculation.",
+    "color": "",
+    "bgcolor": "",
+    "className": "",
+    "icon": "mdi-flash-outline",
+    "iconPosition": "left",
+    "payload": "custom",
+    "payloadType": "str",
+    "topic": "eco.appliance",
+    "topicType": "str",
+    "buttonColor": "#5e5ce6",
+    "textColor": "#ffffff",
+    "iconColor": "#ffffff",
+    "enableClick": true,
+    "enablePointerdown": false,
+    "pointerdownPayload": "",
+    "pointerdownPayloadType": "str",
+    "enablePointerup": false,
+    "pointerupPayload": "",
+    "pointerupPayloadType": "str",
+    "x": 240,
+    "y": 695,
+    "wires": [
+      [
+        "fn_update_eco_planner"
+      ]
+    ]
+  },
+  {
+    "id": "ui_button_appliance_heat_pump",
+    "type": "ui-button",
+    "z": "tab_energy_monitor",
+    "name": "Select Heat Pump",
+    "label": "Heat Pump",
+    "group": "ui_group_eco_quest",
+    "order": 4,
+    "width": "3",
+    "height": "1",
+    "emulateClick": false,
+    "tooltip": "Use Heat Pump in the Eco Quest what-if calculation.",
+    "color": "",
+    "bgcolor": "",
+    "className": "",
+    "icon": "mdi-flash-outline",
+    "iconPosition": "left",
+    "payload": "heat_pump",
+    "payloadType": "str",
+    "topic": "eco.appliance",
+    "topicType": "str",
+    "buttonColor": "#007aff",
+    "textColor": "#ffffff",
+    "iconColor": "#ffffff",
+    "enableClick": true,
+    "enablePointerdown": false,
+    "pointerdownPayload": "",
+    "pointerdownPayloadType": "str",
+    "enablePointerup": false,
+    "pointerupPayload": "",
+    "pointerupPayloadType": "str",
+    "x": 240,
+    "y": 660,
+    "wires": [
+      [
+        "fn_update_eco_planner"
+      ]
+    ]
+  },
+  {
+    "id": "ui_button_appliance_dishwasher",
+    "type": "ui-button",
+    "z": "tab_energy_monitor",
+    "name": "Select Dishwasher",
+    "label": "Dishwasher",
+    "group": "ui_group_eco_quest",
+    "order": 3,
+    "width": "3",
+    "height": "1",
+    "emulateClick": false,
+    "tooltip": "Use Dishwasher in the Eco Quest what-if calculation.",
+    "color": "",
+    "bgcolor": "",
+    "className": "",
+    "icon": "mdi-flash-outline",
+    "iconPosition": "left",
+    "payload": "dishwasher",
+    "payloadType": "str",
+    "topic": "eco.appliance",
+    "topicType": "str",
+    "buttonColor": "#007aff",
+    "textColor": "#ffffff",
+    "iconColor": "#ffffff",
+    "enableClick": true,
+    "enablePointerdown": false,
+    "pointerdownPayload": "",
+    "pointerdownPayloadType": "str",
+    "enablePointerup": false,
+    "pointerupPayload": "",
+    "pointerupPayloadType": "str",
+    "x": 240,
+    "y": 625,
+    "wires": [
+      [
+        "fn_update_eco_planner"
+      ]
+    ]
+  },
+  {
+    "id": "ui_button_appliance_washer",
+    "type": "ui-button",
+    "z": "tab_energy_monitor",
+    "name": "Select Washer",
+    "label": "Washer",
+    "group": "ui_group_eco_quest",
+    "order": 2,
+    "width": "2",
+    "height": "1",
+    "emulateClick": false,
+    "tooltip": "Use Washer in the Eco Quest what-if calculation.",
+    "color": "",
+    "bgcolor": "",
+    "className": "",
+    "icon": "mdi-flash-outline",
+    "iconPosition": "left",
+    "payload": "washer",
+    "payloadType": "str",
+    "topic": "eco.appliance",
+    "topicType": "str",
+    "buttonColor": "#007aff",
+    "textColor": "#ffffff",
+    "iconColor": "#ffffff",
+    "enableClick": true,
+    "enablePointerdown": false,
+    "pointerdownPayload": "",
+    "pointerdownPayloadType": "str",
+    "enablePointerup": false,
+    "pointerupPayload": "",
+    "pointerupPayloadType": "str",
+    "x": 240,
+    "y": 590,
+    "wires": [
+      [
+        "fn_update_eco_planner"
+      ]
+    ]
+  },
+  {
+    "id": "ui_button_appliance_ev",
+    "type": "ui-button",
+    "z": "tab_energy_monitor",
+    "name": "Select EV",
+    "label": "EV",
+    "group": "ui_group_eco_quest",
+    "order": 1,
+    "width": "2",
+    "height": "1",
+    "emulateClick": false,
+    "tooltip": "Use EV in the Eco Quest what-if calculation.",
+    "color": "",
+    "bgcolor": "",
+    "className": "",
+    "icon": "mdi-flash-outline",
+    "iconPosition": "left",
+    "payload": "ev_charge",
+    "payloadType": "str",
+    "topic": "eco.appliance",
+    "topicType": "str",
+    "buttonColor": "#007aff",
+    "textColor": "#ffffff",
+    "iconColor": "#ffffff",
+    "enableClick": true,
+    "enablePointerdown": false,
+    "pointerdownPayload": "",
+    "pointerdownPayloadType": "str",
+    "enablePointerup": false,
+    "pointerupPayload": "",
+    "pointerupPayloadType": "str",
+    "x": 240,
+    "y": 555,
+    "wires": [
+      [
+        "fn_update_eco_planner"
+      ]
+    ]
+  },
+  {
+    "id": "ui_slider_load_kwh",
+    "type": "ui-slider",
+    "z": "tab_energy_monitor",
+    "name": "Load size kWh",
+    "label": "Load size (kWh)",
+    "tooltip": "Adjust the flexible electricity load used for the what-if calculation.",
+    "group": "ui_group_eco_quest",
+    "order": 6,
+    "width": "8",
+    "height": "1",
+    "passthru": false,
+    "outs": "all",
+    "topic": "eco.kwh",
+    "topicType": "str",
+    "thumbLabel": true,
+    "showTicks": "always",
+    "min": 0.5,
+    "max": 30,
+    "step": 0.5,
+    "className": "",
+    "iconPrepend": "mdi-flash",
+    "iconAppend": "",
+    "color": "",
+    "colorTrack": "#14b8a6",
+    "colorThumb": "#0f766e",
+    "showTextField": true,
+    "x": 250,
+    "y": 580,
+    "wires": [
+      [
+        "fn_update_eco_planner"
+      ]
+    ]
+  },
+  {
+    "id": "ui_button_claim_challenge",
+    "type": "ui-button",
+    "z": "tab_energy_monitor",
+    "name": "Claim saving challenge",
+    "label": "Claim challenge",
+    "group": "ui_group_eco_quest",
+    "order": 7,
+    "width": "4",
+    "height": "1",
+    "emulateClick": false,
+    "tooltip": "Accept the current low-carbon scheduling recommendation.",
+    "color": "",
+    "bgcolor": "",
+    "className": "",
+    "icon": "mdi-trophy-outline",
+    "iconPosition": "left",
+    "payload": "claim",
+    "payloadType": "str",
+    "topic": "eco.claim",
+    "topicType": "str",
+    "buttonColor": "#34c759",
+    "textColor": "#ffffff",
+    "iconColor": "#ffffff",
+    "enableClick": true,
+    "enablePointerdown": false,
+    "pointerdownPayload": "",
+    "pointerdownPayloadType": "str",
+    "enablePointerup": false,
+    "pointerupPayload": "",
+    "pointerupPayloadType": "str",
+    "x": 250,
+    "y": 620,
+    "wires": [
+      [
+        "fn_update_eco_planner"
+      ]
+    ]
+  },
+  {
+    "id": "fn_ai_intelligence",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "ML + tiny neural net AI Coach",
+    "func": "function clamp(value, min, max) {\n    return Math.max(min, Math.min(max, value));\n}\n\nfunction round(value, places) {\n    const factor = Math.pow(10, places || 0);\n    return Math.round(value * factor) / factor;\n}\n\nfunction escapeHtml(value) {\n    return String(value === null || value === undefined ? \"\" : value)\n        .replace(/&/g, \"&amp;\")\n        .replace(/</g, \"&lt;\")\n        .replace(/>/g, \"&gt;\")\n        .replace(/\"/g, \"&quot;\");\n}\n\nfunction table(headers, rows) {\n    const cellStyle = \"text-align:left; vertical-align:top; padding:5px; border-bottom:1px solid #e2e8f0; overflow-wrap:anywhere; word-break:break-word\";\n    return \"<table style='width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px'>\" +\n        \"<thead><tr>\" + headers.map(header => \"<th style='\" + cellStyle + \"; color:#6e6e73; text-transform:uppercase'>\" + escapeHtml(header) + \"</th>\").join(\"\") + \"</tr></thead>\" +\n        \"<tbody>\" + rows.map(row => \"<tr>\" + row.map(cell => \"<td style='\" + cellStyle + \"'>\" + cell + \"</td>\").join(\"\") + \"</tr>\").join(\"\") + \"</tbody></table>\";\n}\n\nfunction sigmoid(value) {\n    return 1 / (1 + Math.exp(-value));\n}\n\nfunction dense(inputs, weights, biases) {\n    return weights.map((row, index) => {\n        const sum = row.reduce((total, weight, inputIndex) => total + weight * inputs[inputIndex], biases[index]);\n        return Math.tanh(sum);\n    });\n}\n\nfunction unavailable(reason) {\n    if (flow && typeof flow.set === \"function\") {\n        flow.set(\"aiLatest\", null);\n    }\n    const text = \"<h3>AI Coach waiting</h3><p>The ML/DL module is paused because clean energy features are unavailable.</p><p><b>Reason:</b> \" + escapeHtml(reason) + \"</p>\";\n    const modelCard = \"<h3>AI model card</h3><p>Status: waiting for valid input features from the energy processing pipeline.</p>\";\n    return [\n        { payload: 0, ui_update: { label: \"AI shift probability\", units: \"%\", min: 0, max: 100 } },\n        { payload: 0, ui_update: { label: \"ML anomaly score\", units: \"%\", min: 0, max: 100 } },\n        { payload: text },\n        { payload: modelCard },\n        msg\n    ];\n}\n\nconst latest = msg.payload || {};\nif (msg.topic === \"energy.error\" || latest.error) {\n    return unavailable(latest.error || \"energy pipeline error\");\n}\n\nconst settings = flow.get(\"ecoPlanner\") || { appliance: \"ev_charge\", kwh: 12 };\nconst currentValue = Number(latest.currentValue);\nconst bestValue = Number(latest.bestValue);\nconst lowCarbonIndex = Number(latest.lowCarbonIndex);\nconst renewableShare = Number(latest.renewableShare);\nconst lowCarbonShare = Number(latest.lowCarbonShare);\nconst savingPerKwh = Number(latest.savingPerKwh);\nconst kwh = Number(settings.kwh || 12);\nconst forecastValues = Array.isArray(latest.forecastValues) ? latest.forecastValues.map(Number).filter(Number.isFinite) : [];\n\nif (![currentValue, bestValue, lowCarbonIndex, renewableShare, lowCarbonShare, savingPerKwh, kwh].every(Number.isFinite)) {\n    return unavailable(\"missing numeric ML features\");\n}\n\nconst mean = forecastValues.length\n    ? forecastValues.reduce((total, value) => total + value, 0) / forecastValues.length\n    : (currentValue + bestValue) / 2;\nconst variance = forecastValues.length\n    ? forecastValues.reduce((total, value) => total + Math.pow(value - mean, 2), 0) / forecastValues.length\n    : Math.pow(currentValue - bestValue, 2);\nconst stdev = Math.sqrt(variance);\nconst minForecast = forecastValues.length ? Math.min(...forecastValues) : bestValue;\nconst maxForecast = forecastValues.length ? Math.max(...forecastValues) : currentValue;\nconst forecastVolatility = clamp(((maxForecast - minForecast) / Math.max(1, mean)) * 100, 0, 100);\n\nconst opportunityScore = clamp((savingPerKwh * kwh) / 8, 0, 100);\nconst zLike = Math.abs(currentValue - mean) / Math.max(1, stdev);\nconst anomalyScore = clamp(zLike * 20 + forecastVolatility * 0.35 + Math.max(0, 35 - renewableShare) * 0.7 + Math.max(0, 45 - lowCarbonShare) * 0.5, 0, 100);\n\nconst inputs = [\n    clamp(currentValue / 500, 0, 1),\n    clamp(bestValue / 500, 0, 1),\n    clamp(lowCarbonIndex / 100, 0, 1),\n    clamp(renewableShare / 100, 0, 1),\n    clamp(lowCarbonShare / 100, 0, 1),\n    clamp(savingPerKwh / 200, 0, 1),\n    clamp(forecastVolatility / 100, 0, 1),\n    clamp(kwh / 30, 0, 1)\n];\n\nconst hiddenWeights = [\n    [1.15, -0.35, -0.55, -0.25, -0.25, 1.40, 0.55, 0.38],\n    [-0.70, 0.85, 1.20, 0.45, 0.35, -0.20, -0.30, 0.10],\n    [0.90, 0.15, -0.75, -0.40, -0.55, 0.95, 0.90, 0.45],\n    [-0.15, -0.60, 0.70, 0.80, 0.75, 0.40, -0.25, -0.10],\n    [0.45, 0.20, -0.20, -0.10, -0.10, 0.65, 0.35, 1.05]\n];\nconst hiddenBiases = [-0.35, 0.20, -0.10, 0.05, -0.25];\nconst hidden = dense(inputs, hiddenWeights, hiddenBiases);\n\nfunction output(row, bias) {\n    const sum = row.reduce((total, weight, index) => total + weight * hidden[index], bias);\n    return sigmoid(sum);\n}\n\nconst nnShift = output([1.25, -0.35, 1.05, -0.20, 0.40], -0.10);\nconst nnRisk = output([0.95, -0.65, 1.20, -0.55, 0.20], -0.15);\nconst nnDifficulty = output([0.70, -0.10, 0.70, 0.10, 1.15], -0.05);\nconst nnConfidence = output([-0.20, 0.80, -0.35, 0.95, -0.20], 0.35);\n\nconst shiftProbability = round(clamp(nnShift * 70 + opportunityScore * 0.30, 0, 100), 0);\nconst carbonRiskProbability = round(clamp(nnRisk * 100, 0, 100), 0);\nconst challengeDifficulty = round(clamp(nnDifficulty * 100, 0, 100), 0);\nconst aiConfidence = round(clamp(nnConfidence * 65 + (100 - anomalyScore) * 0.25 + forecastValues.length * 0.15, 35, 98), 0);\n\nlet classification = \"Normal\";\nif (anomalyScore >= 70) {\n    classification = \"Unusual\";\n} else if (shiftProbability >= 65) {\n    classification = \"High opportunity\";\n} else if (anomalyScore >= 45 || carbonRiskProbability >= 60) {\n    classification = \"Watch\";\n}\n\nlet badge = \"Grid Whisperer\";\nif (shiftProbability >= 70) {\n    badge = \"Carbon Hunter\";\n} else if (anomalyScore >= 65) {\n    badge = \"Peak Guardian\";\n} else if (challengeDifficulty >= 65) {\n    badge = \"Quest Strategist\";\n}\n\nconst action = shiftProbability >= 65\n    ? \"Delay flexible loads for the best low-carbon window.\"\n    : carbonRiskProbability >= 60\n        ? \"Watch the forecast before starting large loads.\"\n        : \"Running now is acceptable; claim a small Eco Quest if convenient.\";\nconst coachMessage = \"AI Coach says: \" + action;\n\nconst ai = {\n    shiftProbability,\n    carbonRiskProbability,\n    anomalyScore: round(anomalyScore, 0),\n    aiConfidence,\n    classification,\n    badge,\n    coachMessage,\n    challengeDifficulty,\n    features: {\n        currentValue: round(currentValue, 1),\n        bestValue: round(bestValue, 1),\n        lowCarbonIndex,\n        renewableShare,\n        lowCarbonShare,\n        savingPerKwh,\n        forecastVolatility: round(forecastVolatility, 1),\n        forecastStdDev: round(stdev, 1),\n        kwh\n    },\n    updatedAt: new Date().toISOString()\n};\n\nif (flow && typeof flow.set === \"function\") {\n    flow.set(\"aiLatest\", ai);\n}\n\nconst shiftGauge = {\n    payload: ai.shiftProbability,\n    ui_update: {\n        label: \"AI shift probability\",\n        units: \"%\",\n        min: 0,\n        max: 100,\n        segments: [\n            { from: 0, color: \"#94a3b8\" },\n            { from: 40, color: \"#0a84ff\" },\n            { from: 70, color: \"#34c759\" }\n        ]\n    }\n};\n\nconst anomalyGauge = {\n    payload: ai.anomalyScore,\n    ui_update: {\n        label: \"ML anomaly score\",\n        units: \"%\",\n        min: 0,\n        max: 100,\n        segments: [\n            { from: 0, color: \"#34c759\" },\n            { from: 45, color: \"#ff9f0a\" },\n            { from: 70, color: \"#ff3b30\" }\n        ]\n    }\n};\n\nconst coachHtml = \"<h3>AI Coach: \" + escapeHtml(ai.badge) + \"</h3>\" +\n    \"<p><b>\" + escapeHtml(ai.coachMessage) + \"</b></p>\" +\n    table([\"Output\", \"Value\"], [\n        [\"ML classification\", escapeHtml(ai.classification)],\n        [\"Shift probability\", escapeHtml(ai.shiftProbability + \"%\")],\n        [\"Carbon risk probability\", escapeHtml(ai.carbonRiskProbability + \"%\")],\n        [\"Challenge difficulty\", escapeHtml(ai.challengeDifficulty + \"/100\")],\n        [\"AI confidence\", escapeHtml(ai.aiConfidence + \"%\")]\n    ]) +\n    \"<p><b>Game cue:</b> \" + (ai.shiftProbability >= 65 ? \"A high-value quest is open.\" : \"This is a low-pressure quest round.\") + \"</p>\";\n\nconst modelCard = \"<h3>ML/DL model card</h3>\" +\n    \"<p><b>ML layer:</b> rule-based anomaly detector using forecast volatility, z-score distance, renewable share, and low-carbon supply.</p>\" +\n    \"<p><b>DL layer:</b> embedded fixed-weight neural network, 8 input features -> 5 hidden neurons -> 4 outputs.</p>\" +\n    table([\"Feature\", \"Current value\"], [\n        [\"Current intensity\", escapeHtml(ai.features.currentValue + \" gCO2/kWh\")],\n        [\"Best forecast intensity\", escapeHtml(ai.features.bestValue + \" gCO2/kWh\")],\n        [\"Low-carbon index\", escapeHtml(lowCarbonIndex + \"/100\")],\n        [\"Renewable share\", escapeHtml(renewableShare + \"%\")],\n        [\"Low-carbon supply\", escapeHtml(lowCarbonShare + \"%\")],\n        [\"Saving per kWh\", escapeHtml(savingPerKwh + \" gCO2\")],\n        [\"Forecast volatility\", escapeHtml(ai.features.forecastVolatility + \"%\")],\n        [\"Eco Quest load\", escapeHtml(kwh + \" kWh\")]\n    ]);\n\nmsg.ai = ai;\nreturn [shiftGauge, anomalyGauge, { payload: coachHtml }, { payload: modelCard }, msg];",
+    "outputs": 5,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1560,
+    "y": 520,
+    "wires": [
+      [
+        "ui_gauge_ai_shift"
+      ],
+      [
+        "ui_gauge_ai_anomaly"
+      ],
+      [
+        "ui_text_ai_coach"
+      ],
+      [
+        "ui_text_ai_model_card"
+      ],
+      [
+        "fn_update_eco_planner"
+      ]
+    ]
+  },
+  {
+    "id": "fn_update_eco_planner",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "Update Eco Quest planner",
+    "func": "function escapeHtml(value) {\n    return String(value === null || value === undefined ? \"\" : value)\n        .replace(/&/g, \"&amp;\")\n        .replace(/</g, \"&lt;\")\n        .replace(/>/g, \"&gt;\")\n        .replace(/\"/g, \"&quot;\");\n}\n\nfunction clamp(value, min, max) {\n    return Math.max(min, Math.min(max, value));\n}\n\nfunction round(value, places) {\n    const factor = Math.pow(10, places || 0);\n    return Math.round(value * factor) / factor;\n}\n\nfunction formatUtc(milliseconds) {\n    return new Date(milliseconds).toISOString().replace(\"T\", \" \").slice(0, 16) + \" UTC\";\n}\n\nconst profiles = {\n    ev_charge: { label: \"EV charge\", defaultKwh: 12, icon: \"EV\" },\n    washer: { label: \"Washer\", defaultKwh: 1.2, icon: \"Wash\" },\n    dishwasher: { label: \"Dishwasher\", defaultKwh: 1.5, icon: \"Dish\" },\n    heat_pump: { label: \"Heat pump\", defaultKwh: 4, icon: \"Heat\" },\n    custom: { label: \"Custom load\", defaultKwh: 3, icon: \"Custom\" }\n};\n\nlet settings = flow.get(\"ecoPlanner\") || { appliance: \"ev_charge\", kwh: 12, claims: 0 };\n\nlet sliderUpdate = null;\nif (msg.topic === \"eco.appliance\") {\n    settings.appliance = String(msg.payload || \"custom\");\n    settings.kwh = profiles[settings.appliance] ? profiles[settings.appliance].defaultKwh : 3;\n    sliderUpdate = { payload: settings.kwh };\n}\n\nif (msg.topic === \"eco.kwh\") {\n    const value = Number(msg.payload);\n    if (Number.isFinite(value) && value > 0) {\n        settings.kwh = value;\n    }\n}\n\nconst claim = msg.topic === \"eco.claim\";\nif (claim) {\n    settings.claims = (settings.claims || 0) + 1;\n}\n\nflow.set(\"ecoPlanner\", settings);\nconst latest = flow.get(\"energyLatest\");\nconst ai = flow.get(\"aiLatest\");\n\nif (!latest) {\n    return [\n        { payload: \"<h3>Eco Quest</h3><p>Waiting for fresh energy data. Press the refresh inject node or wait for the next 10 minute update.</p>\" },\n        claim ? { payload: \"Eco Quest is waiting for fresh energy data.\", ui_update: { color: \"#b45309\", displayTime: 5 } } : null,\n        sliderUpdate\n    ];\n}\n\nconst profile = profiles[settings.appliance] || profiles.custom;\nconst kwh = Number.isFinite(Number(settings.kwh)) ? Number(settings.kwh) : profile.defaultKwh;\nconst nowCarbon = round(kwh * latest.currentValue, 0);\nconst bestCarbon = round(kwh * latest.bestValue, 0);\nconst saving = Math.max(0, nowCarbon - bestCarbon);\nconst savingPct = nowCarbon > 0 ? round((saving / nowCarbon) * 100, 1) : 0;\nconst aiDifficulty = ai ? Math.round(clamp((ai.challengeDifficulty || 50) * (0.65 + Math.min(30, kwh) / 60), 0, 100)) : null;\nconst aiBonus = ai ? Math.round((ai.shiftProbability || 0) / 12 + (ai.aiConfidence || 0) / 20) : 0;\nconst points = Math.max(1, Math.round(latest.lowCarbonIndex / 2 + saving / 20 + aiBonus + (claim ? 15 : 0)));\nconst badge = ai && ai.badge ? ai.badge : (points >= 75 ? \"Eco Hero\" : points >= 50 ? \"Carbon Saver\" : points >= 30 ? \"Peak Shifter\" : \"Grid Learner\");\nconst recommendation = saving >= 100\n    ? \"Big win: schedule this load in the best low-carbon window.\"\n    : latest.currentValue <= 100\n        ? \"Good news: the grid is already low carbon, so running now is acceptable.\"\n        : \"Small win: delay only if the load is easy to move.\";\nconst progress = Math.max(5, Math.min(100, points));\n\nconst html = \"<h3>Eco Quest: \" + escapeHtml(badge) + \"</h3>\" +\n    \"<p><b>\" + escapeHtml(profile.label) + \"</b> at <b>\" + round(kwh, 1) + \" kWh</b></p>\" +\n    \"<table style='width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px'>\" +\n    \"<tbody>\" +\n    \"<tr><td>Run now</td><td><b>\" + nowCarbon + \" gCO2</b></td></tr>\" +\n    \"<tr><td>Best window</td><td><b>\" + bestCarbon + \" gCO2</b> at \" + escapeHtml(formatUtc(latest.bestTime)) + \"</td></tr>\" +\n    \"<tr><td>Potential saving</td><td><b>\" + saving + \" gCO2</b> (\" + savingPct + \"%)</td></tr>\" +\n    \"<tr><td>Quest points</td><td><b>\" + points + \"</b> / 100</td></tr>\" +\n    (ai ? \"<tr><td>AI difficulty</td><td><b>\" + aiDifficulty + \"</b> / 100</td></tr><tr><td>AI confidence</td><td><b>\" + ai.aiConfidence + \"%</b></td></tr>\" : \"\") +\n    \"</tbody></table>\" +\n    \"<div style='height:10px; background:#e2e8f0; border-radius:5px; margin:8px 0'><div style='height:10px; width:\" + progress + \"%; background:#0f766e; border-radius:5px'></div></div>\" +\n    \"<p><b>Challenge:</b> \" + escapeHtml(recommendation) + \"</p>\" +\n    (ai ? \"<p><b>AI coach:</b> \" + escapeHtml(ai.coachMessage) + \"</p>\" : \"\") +\n    \"<p><b>Accepted challenges:</b> \" + Number(settings.claims || 0) + \"</p>\";\n\nconst note = claim\n    ? {\n        payload: \"Eco Quest accepted: \" + profile.label + \" \" + round(kwh, 1) + \" kWh, potential saving \" + saving + \" gCO2\" + (ai ? \", AI confidence \" + ai.aiConfidence + \"%\" : \"\") + \".\",\n        ui_update: { color: \"#0f766e\", position: \"top right\", displayTime: 6, allowDismiss: true }\n    }\n    : null;\n\nreturn [{ payload: html }, note, sliderUpdate];",
+    "outputs": 3,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 570,
+    "y": 580,
+    "wires": [
+      [
+        "ui_text_eco_quest"
+      ],
+      [
+        "ui_notification_alert"
+      ],
+      [
+        "ui_slider_load_kwh"
+      ]
+    ]
+  },
+  {
+    "id": "ui_text_eco_quest",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_eco_quest",
+    "order": 8,
+    "width": "12",
+    "height": "5",
+    "name": "Eco Quest result",
+    "label": "Eco Quest result",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true,
+    "className": "",
+    "x": 850,
+    "y": 580,
+    "wires": []
+  },
+  {
+    "id": "ui_text_raw_data",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_evidence",
+    "order": 1,
+    "width": "6",
+    "height": "5",
+    "name": "Raw data snapshot",
+    "label": "Raw data snapshot",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true,
+    "className": "",
+    "x": 1700,
+    "y": 440,
+    "wires": []
+  },
+  {
+    "id": "ui_text_communication",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_architecture",
+    "order": 2,
+    "width": "6",
+    "height": "5",
+    "name": "Data source and communication",
+    "label": "Data source and communication",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true,
+    "className": "",
+    "x": 1720,
+    "y": 400,
+    "wires": []
+  },
+  {
+    "id": "ui_text_architecture",
+    "type": "ui-text",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_architecture",
+    "order": 1,
+    "width": "6",
+    "height": "5",
+    "name": "System architecture",
+    "label": "System architecture",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "style": true,
+    "font": "Arial, sans-serif",
+    "fontSize": "14",
+    "color": "#0f172a",
+    "wrapText": true,
+    "className": "",
+    "x": 1700,
+    "y": 360,
+    "wires": []
+  },
+  {
+    "id": "ui_template_apple_style",
+    "type": "ui-template",
+    "z": "tab_energy_monitor",
+    "group": "",
+    "page": "",
+    "ui": "ui_base_energy",
+    "name": "Apple-style page polish",
+    "order": 0,
+    "width": 0,
+    "height": 0,
+    "head": "",
+    "format": "\n:root {\n  --apple-blue: #0a84ff;\n  --apple-green: #34c759;\n  --apple-orange: #ff9f0a;\n  --apple-red: #ff3b30;\n  --tech-cyan: #06b6d4;\n  --tech-indigo: #4f46e5;\n  --tech-teal: #14b8a6;\n  --tech-violet: #8b5cf6;\n  --tech-text: #142033;\n  --tech-muted: #5f6f86;\n  --tech-line: rgba(29, 78, 216, 0.14);\n  --tech-card: rgba(255, 255, 255, 0.88);\n  --module-accent: #0a84ff;\n  --module-accent-2: #34c759;\n  --module-glow: rgba(10, 132, 255, 0.18);\n}\n\n.v-application {\n  font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Segoe UI\", sans-serif !important;\n  color: var(--tech-text) !important;\n}\n\n.v-main {\n  background-color: #f6f9fc !important;\n  background-image:\n    linear-gradient(rgba(10, 132, 255, 0.055) 1px, transparent 1px),\n    linear-gradient(90deg, rgba(20, 184, 166, 0.045) 1px, transparent 1px),\n    linear-gradient(180deg, #fbfdff 0%, #edf5f8 58%, #f8fafc 100%) !important;\n  background-size: 32px 32px, 32px 32px, auto !important;\n}\n\n.v-toolbar.v-app-bar {\n  background: rgba(248, 251, 255, 0.88) !important;\n  border-bottom: 1px solid rgba(10, 132, 255, 0.14) !important;\n  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06) !important;\n  backdrop-filter: blur(22px) saturate(1.45);\n  -webkit-backdrop-filter: blur(22px) saturate(1.45);\n}\n\n.v-toolbar-title,\n.v-toolbar .v-toolbar-title,\n.v-toolbar .v-toolbar__content {\n  color: var(--tech-text) !important;\n  font-weight: 760 !important;\n  letter-spacing: 0 !important;\n}\n\n.v-main .v-container,\n.v-main .v-main__wrap,\n.v-main main {\n  background: transparent !important;\n}\n\n.v-card {\n  position: relative !important;\n  overflow: hidden !important;\n  border-radius: 8px !important;\n  background:\n    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(249, 252, 255, 0.86)) !important;\n  border: 1px solid rgba(30, 64, 175, 0.13) !important;\n  box-shadow:\n    0 18px 44px rgba(15, 23, 42, 0.10),\n    inset 0 1px 0 rgba(255, 255, 255, 0.78) !important;\n  backdrop-filter: blur(18px) saturate(1.28);\n  -webkit-backdrop-filter: blur(18px) saturate(1.28);\n}\n\n.v-card::after {\n  content: \"\";\n  position: absolute;\n  inset: 0;\n  pointer-events: none;\n  background:\n    linear-gradient(90deg, rgba(10, 132, 255, 0.05), transparent 28%, rgba(20, 184, 166, 0.04) 72%, transparent),\n    linear-gradient(180deg, rgba(255, 255, 255, 0.38), transparent 32%);\n}\n\n.tech-architecture,\n.v-card:has(.tech-architecture) {\n  --module-accent: #0a84ff;\n  --module-accent-2: #14b8a6;\n  --module-glow: rgba(10, 132, 255, 0.22);\n}\n\n.tech-current,\n.v-card:has(.tech-current) {\n  --module-accent: #06b6d4;\n  --module-accent-2: #34c759;\n  --module-glow: rgba(6, 182, 212, 0.20);\n}\n\n.tech-decision,\n.v-card:has(.tech-decision) {\n  --module-accent: #ff9f0a;\n  --module-accent-2: #0a84ff;\n  --module-glow: rgba(255, 159, 10, 0.20);\n}\n\n.tech-ai,\n.v-card:has(.tech-ai) {\n  --module-accent: #8b5cf6;\n  --module-accent-2: #06b6d4;\n  --module-glow: rgba(139, 92, 246, 0.20);\n}\n\n.tech-quest,\n.v-card:has(.tech-quest) {\n  --module-accent: #34c759;\n  --module-accent-2: #ff9f0a;\n  --module-glow: rgba(52, 199, 89, 0.20);\n}\n\n.tech-forecast,\n.v-card:has(.tech-forecast) {\n  --module-accent: #4f46e5;\n  --module-accent-2: #0a84ff;\n  --module-glow: rgba(79, 70, 229, 0.18);\n}\n\n.tech-generation,\n.v-card:has(.tech-generation) {\n  --module-accent: #14b8a6;\n  --module-accent-2: #34c759;\n  --module-glow: rgba(20, 184, 166, 0.20);\n}\n\n.tech-evidence,\n.v-card:has(.tech-evidence) {\n  --module-accent: #64748b;\n  --module-accent-2: #0a84ff;\n  --module-glow: rgba(100, 116, 139, 0.16);\n}\n\n.tech-profile,\n.v-card:has(.tech-profile) {\n  --module-accent: #0ea5e9;\n  --module-accent-2: #8b5cf6;\n  --module-glow: rgba(14, 165, 233, 0.20);\n}\n\n.tech-module.v-card::before,\n.tech-module .v-card::before,\n.v-card:has(.tech-module)::before {\n  content: \"\";\n  position: absolute;\n  inset: 0 0 auto;\n  height: 3px;\n  background: linear-gradient(90deg, var(--module-accent), var(--module-accent-2));\n  box-shadow: 0 0 18px var(--module-glow);\n  z-index: 1;\n}\n\n.v-card .v-card-title,\n.nrdb-ui-group-title,\n.v-card > .v-card-item .v-card-title {\n  color: var(--tech-text) !important;\n  font-size: 20px !important;\n  font-weight: 780 !important;\n  letter-spacing: 0 !important;\n}\n\n.tech-module .v-card-title,\n.tech-module .nrdb-ui-group-title,\n.v-card:has(.tech-module) .v-card-title,\n.v-card:has(.tech-module) .nrdb-ui-group-title {\n  display: flex !important;\n  align-items: center !important;\n  gap: 8px !important;\n}\n\n.tech-module .v-card-title::before,\n.tech-module .nrdb-ui-group-title::before,\n.v-card:has(.tech-module) .v-card-title::before,\n.v-card:has(.tech-module) .nrdb-ui-group-title::before {\n  content: \"\";\n  width: 9px;\n  height: 9px;\n  flex: 0 0 9px;\n  border-radius: 3px;\n  background: var(--module-accent);\n  box-shadow: 0 0 14px var(--module-glow);\n}\n\n.nrdb-ui-widget {\n  color: var(--tech-text) !important;\n}\n\n.nrdb-ui-text {\n  line-height: 1.38 !important;\n}\n\n.nrdb-ui-text h3 {\n  color: var(--tech-text) !important;\n  font-size: 16px !important;\n  font-weight: 780 !important;\n  margin: 0 0 9px !important;\n  letter-spacing: 0 !important;\n}\n\n.nrdb-ui-text p {\n  color: var(--tech-text) !important;\n  margin: 7px 0 !important;\n}\n\n.nrdb-ui-text b {\n  font-weight: 760 !important;\n}\n\n.nrdb-ui-text table {\n  width: 100% !important;\n  border-collapse: separate !important;\n  border-spacing: 0 !important;\n  table-layout: fixed !important;\n  color: var(--tech-text) !important;\n  background: rgba(248, 251, 255, 0.64) !important;\n  border: 1px solid rgba(10, 132, 255, 0.10) !important;\n  border-radius: 8px !important;\n  overflow: hidden !important;\n}\n\n.nrdb-ui-text th {\n  color: var(--tech-muted) !important;\n  background: rgba(10, 132, 255, 0.06) !important;\n  font-size: 11px !important;\n  font-weight: 720 !important;\n  text-transform: uppercase !important;\n}\n\n.nrdb-ui-text td,\n.nrdb-ui-text th {\n  border-bottom: 1px solid rgba(10, 132, 255, 0.09) !important;\n  padding: 8px 7px !important;\n  overflow-wrap: anywhere !important;\n}\n\n.nrdb-ui-text tr:last-child td {\n  border-bottom: 0 !important;\n}\n\n.nrdb-ui-text td:first-child,\n.nrdb-ui-text th:first-child {\n  color: #24364d !important;\n  font-weight: 650 !important;\n}\n\n.v-btn:not(.v-app-bar-nav-icon) {\n  border-radius: 8px !important;\n  text-transform: none !important;\n  letter-spacing: 0 !important;\n  font-weight: 700 !important;\n  min-height: 44px !important;\n  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0)) !important;\n  box-shadow: 0 9px 20px rgba(10, 132, 255, 0.12) !important;\n}\n\n.v-btn:not(.v-app-bar-nav-icon):hover {\n  filter: brightness(1.02);\n  transform: translateY(-1px);\n}\n\n.v-slider .v-slider-track__fill,\n.v-slider .v-slider-thumb__surface {\n  background-color: var(--module-accent, var(--apple-blue)) !important;\n  border-color: var(--module-accent, var(--apple-blue)) !important;\n}\n\n.v-slider .v-slider-track__background {\n  background-color: rgba(10, 132, 255, 0.18) !important;\n}\n\n.v-field,\n.v-input__control,\ninput {\n  border-radius: 8px !important;\n}\n\n.nrdb-ui-gauge,\n.nrdb-ui-chart {\n  filter: saturate(1.10) contrast(1.02);\n}\n\n.nrdb-ui-gauge svg,\n.nrdb-ui-chart svg,\n.nrdb-ui-chart canvas {\n  border-radius: 8px !important;\n}\n\n.nrdb-ui-gauge text,\n.nrdb-ui-chart text {\n  font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", sans-serif !important;\n}\n\n.v-snackbar .v-overlay__content {\n  border-radius: 8px !important;\n  background: rgba(255, 255, 255, 0.94) !important;\n  color: var(--tech-text) !important;\n  border: 1px solid rgba(10, 132, 255, 0.18) !important;\n  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.16) !important;\n  backdrop-filter: blur(20px) saturate(1.35);\n  -webkit-backdrop-filter: blur(20px) saturate(1.35);\n}\n\n.v-navigation-drawer {\n  background: rgba(247, 251, 255, 0.94) !important;\n  border-right: 1px solid rgba(10, 132, 255, 0.14) !important;\n  box-shadow: 18px 0 42px rgba(15, 23, 42, 0.12) !important;\n  backdrop-filter: blur(22px) saturate(1.30);\n  -webkit-backdrop-filter: blur(22px) saturate(1.30);\n}\n\n.v-navigation-drawer .v-list-item {\n  border-radius: 8px !important;\n  margin: 4px 10px !important;\n  color: var(--tech-text) !important;\n}\n\n.v-navigation-drawer .v-list-item--active,\n.v-navigation-drawer .v-list-item:hover {\n  background: rgba(10, 132, 255, 0.10) !important;\n}\n\n.v-navigation-drawer .v-list-item--active {\n  box-shadow: inset 3px 0 0 var(--apple-blue) !important;\n}\n\n@media (max-width: 700px) {\n  .v-card {\n    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08) !important;\n  }\n\n  .v-card .v-card-title,\n  .nrdb-ui-group-title,\n  .v-card > .v-card-item .v-card-title {\n    font-size: 18px !important;\n  }\n\n  .nrdb-ui-text table {\n    font-size: 11px !important;\n  }\n\n  .nrdb-ui-text td,\n  .nrdb-ui-text th {\n    padding: 7px 5px !important;\n  }\n}\n",
+    "storeOutMessages": true,
+    "passthru": true,
+    "resendOnRefresh": true,
+    "templateScope": "site:style",
+    "className": "",
+    "x": 250,
+    "y": 720,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "ui_template_ai_login_chatbot",
+    "type": "ui-template",
+    "z": "tab_energy_monitor",
+    "group": "",
+    "page": "",
+    "ui": "ui_base_energy",
+    "name": "AI chatbot and login gate",
+    "order": 0,
+    "width": 0,
+    "height": 0,
+    "head": "",
+    "format": "<template>\n  <div class=\"eco-auth-chat-shell\">\n    <button\n      v-if=\"isAuthenticated\"\n      class=\"eco-ai-orb\"\n      type=\"button\"\n      @click=\"toggleChat\"\n      aria-label=\"Open Eco Quest AI chatbot\"\n      title=\"Open Eco Quest AI\"\n    >\n      <svg viewBox=\"0 0 96 96\" role=\"img\" aria-label=\"Eco Quest AI avatar\">\n        <defs>\n          <linearGradient id=\"ecoAiGlow\" x1=\"12\" x2=\"84\" y1=\"14\" y2=\"86\" gradientUnits=\"userSpaceOnUse\">\n            <stop stop-color=\"#e8f7ff\"/>\n            <stop offset=\"0.45\" stop-color=\"#ffffff\"/>\n            <stop offset=\"1\" stop-color=\"#dcfce7\"/>\n          </linearGradient>\n          <linearGradient id=\"ecoAiRing\" x1=\"18\" x2=\"78\" y1=\"12\" y2=\"86\" gradientUnits=\"userSpaceOnUse\">\n            <stop stop-color=\"#0a84ff\"/>\n            <stop offset=\"1\" stop-color=\"#34c759\"/>\n          </linearGradient>\n        </defs>\n        <circle cx=\"48\" cy=\"48\" r=\"41\" fill=\"url(#ecoAiRing)\"/>\n        <circle cx=\"48\" cy=\"48\" r=\"35\" fill=\"url(#ecoAiGlow)\"/>\n        <rect x=\"27\" y=\"32\" width=\"42\" height=\"33\" rx=\"8\" fill=\"#1d1d1f\"/>\n        <circle cx=\"39\" cy=\"48\" r=\"4\" fill=\"#34c759\"/>\n        <circle cx=\"57\" cy=\"48\" r=\"4\" fill=\"#0a84ff\"/>\n        <path d=\"M39 58c4 4 12 4 16 0\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n        <path d=\"M48 26v-8\" stroke=\"#1d1d1f\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n        <circle cx=\"48\" cy=\"16\" r=\"4\" fill=\"#34c759\"/>\n        <path d=\"M68 26c8-1 13 4 13 10-8 1-13-4-13-10z\" fill=\"#34c759\"/>\n        <path d=\"M24 70l8-14h-6l8-14\" fill=\"none\" stroke=\"#ff9f0a\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n      </svg>\n      <span>Eco AI</span>\n    </button>\n\n    <section\n      v-if=\"isAuthenticated && chatOpen\"\n      class=\"eco-chat-panel\"\n      role=\"dialog\"\n      aria-modal=\"false\"\n      aria-label=\"Eco Quest AI Chatbot\"\n    >\n      <header class=\"eco-chat-header\">\n        <div class=\"eco-chat-avatar\" aria-hidden=\"true\">\n          <svg viewBox=\"0 0 48 48\">\n            <circle cx=\"24\" cy=\"24\" r=\"21\" fill=\"#f5fbff\"/>\n            <rect x=\"13\" y=\"15\" width=\"22\" height=\"18\" rx=\"6\" fill=\"#1d1d1f\"/>\n            <circle cx=\"20\" cy=\"24\" r=\"2.5\" fill=\"#34c759\"/>\n            <circle cx=\"28\" cy=\"24\" r=\"2.5\" fill=\"#0a84ff\"/>\n            <path d=\"M20 29c2.5 2 5.5 2 8 0\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n          </svg>\n        </div>\n        <div>\n          <h2>Eco Quest AI</h2>\n          <p>{{ modelStatus }}</p>\n        </div>\n        <button type=\"button\" class=\"eco-chat-icon-button\" @click=\"chatOpen = false\" aria-label=\"Close chatbot\" title=\"Close\">\n          <span aria-hidden=\"true\">x</span>\n        </button>\n      </header>\n\n      <div class=\"eco-chat-quick\">\n        <button v-for=\"prompt in quickPrompts\" :key=\"prompt\" type=\"button\" @click=\"sendPrompt(prompt)\">\n          {{ prompt }}\n        </button>\n      </div>\n\n      <div ref=\"messageList\" class=\"eco-chat-messages\" aria-live=\"polite\">\n        <article\n          v-for=\"message in messages\"\n          :key=\"message.id\"\n          class=\"eco-chat-message\"\n          :class=\"'eco-chat-message-' + message.role\"\n        >\n          <div class=\"eco-chat-bubble\">\n            <p>{{ message.text }}</p>\n            <small v-if=\"message.meta\">{{ message.meta }}</small>\n          </div>\n        </article>\n      </div>\n\n      <form class=\"eco-chat-compose\" @submit.prevent=\"sendPrompt(draft)\">\n        <input\n          v-model=\"draft\"\n          type=\"text\"\n          autocomplete=\"off\"\n          maxlength=\"500\"\n          placeholder=\"Ask about carbon risk, AI Coach, or the best time to run a load\"\n          aria-label=\"Message Eco Quest AI\"\n        >\n        <button type=\"submit\" :disabled=\"!draft.trim() || waiting\">\n          {{ waiting ? \"Thinking\" : \"Send\" }}\n        </button>\n      </form>\n    </section>\n\n    <div v-if=\"!isAuthenticated || authChecking\" class=\"eco-login-overlay\" role=\"dialog\" aria-modal=\"true\" aria-label=\"Energy Monitor login\">\n      <form class=\"eco-login-card\" @submit.prevent=\"login\">\n        <div class=\"eco-login-mascot\" aria-hidden=\"true\">\n          <svg viewBox=\"0 0 96 96\">\n            <circle cx=\"48\" cy=\"48\" r=\"42\" fill=\"#e8f7ff\"/>\n            <circle cx=\"48\" cy=\"48\" r=\"35\" fill=\"#ffffff\"/>\n            <rect x=\"28\" y=\"34\" width=\"40\" height=\"31\" rx=\"8\" fill=\"#1d1d1f\"/>\n            <circle cx=\"40\" cy=\"49\" r=\"4\" fill=\"#34c759\"/>\n            <circle cx=\"56\" cy=\"49\" r=\"4\" fill=\"#0a84ff\"/>\n            <path d=\"M40 59c4 3 12 3 16 0\" fill=\"none\" stroke=\"#fff\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n            <path d=\"M69 25c8-1 13 4 13 10-8 1-13-4-13-10z\" fill=\"#34c759\"/>\n          </svg>\n        </div>\n        <h1>Energy Monitor</h1>\n        <p class=\"eco-login-subtitle\">Sign in to open the Raspberry Pi dashboard.</p>\n        <label>\n          <span>Username</span>\n          <input v-model=\"username\" type=\"text\" autocomplete=\"username\" :disabled=\"authChecking\">\n        </label>\n        <label>\n          <span>Password</span>\n          <input v-model=\"password\" type=\"password\" autocomplete=\"current-password\" :disabled=\"authChecking\">\n        </label>\n        <p v-if=\"loginError\" class=\"eco-login-error\">{{ loginError }}</p>\n        <button type=\"submit\" :disabled=\"authChecking || !username.trim() || !password\">\n          {{ authChecking ? \"Checking session\" : \"Sign in\" }}\n        </button>\n      </form>\n    </div>\n  </div>\n</template>\n\n<script>\nexport default {\n  data() {\n    return {\n      authChecking: false,\n      isAuthenticated: false,\n      username: \"student\",\n      password: \"\",\n      authToken: \"\",\n      loginError: \"\",\n      chatOpen: false,\n      waiting: false,\n      draft: \"\",\n      modelStatus: \"Gemma 3 1B ready\",\n      pendingId: \"\",\n      quickPrompts: [\n        \"Should I charge now?\",\n        \"What is the current risk level?\",\n        \"Explain the AI Coach result\",\n        \"When is the best low-carbon time?\"\n      ],\n      messages: [\n        {\n          id: \"welcome\",\n          role: \"assistant\",\n          text: \"Hi, I am Eco Quest AI. Ask me when to run flexible loads, how risky the grid is, or what the AI Coach is seeing.\",\n          meta: \"Project assistant\"\n        }\n      ]\n    }\n  },\n  watch: {\n    msg: {\n      handler(value) {\n        this.handleNodeMessage(value)\n      },\n      deep: true\n    }\n  },\n  mounted() {\n    this.setAuthLocked(true)\n    this._energyLogoutHandler = () => this.logout()\n    window.addEventListener(\"energy-monitor-logout\", this._energyLogoutHandler)\n    this.restoreSession()\n  },\n  unmounted() {\n    if (this._energyLogoutHandler) {\n      window.removeEventListener(\"energy-monitor-logout\", this._energyLogoutHandler)\n    }\n    this.setAuthLocked(false)\n  },\n  methods: {\n    setAuthLocked(locked) {\n      if (typeof document === \"undefined\") {\n        return\n      }\n      document.documentElement.classList.toggle(\"energy-auth-locked\", Boolean(locked))\n      document.body.classList.toggle(\"energy-auth-locked\", Boolean(locked))\n    },\n    restoreSession() {\n      const token = window.sessionStorage.getItem(\"energyMonitorAuthToken\")\n      const user = window.sessionStorage.getItem(\"energyMonitorUser\")\n      if (token) {\n        this.authToken = token\n        this.username = user || \"student\"\n        this.authChecking = true\n        this.callAuth(\"resume\", { token })\n      }\n    },\n    login() {\n      this.loginError = \"\"\n      this.authChecking = true\n      this.callAuth(\"login\", {\n        username: this.username.trim(),\n        password: this.password\n      })\n    },\n    logout() {\n      const token = this.authToken\n      this.clearSession()\n      this.callAuth(\"logout\", { token })\n    },\n    clearSession() {\n      this.isAuthenticated = false\n      this.authChecking = false\n      this.authToken = \"\"\n      this.password = \"\"\n      this.chatOpen = false\n      this.setAuthLocked(true)\n      window.sessionStorage.removeItem(\"energyMonitorAuthToken\")\n      window.sessionStorage.removeItem(\"energyMonitorUser\")\n    },\n    toggleChat() {\n      this.chatOpen = !this.chatOpen\n      if (this.chatOpen) {\n        this.$nextTick(this.scrollToBottom)\n      }\n    },\n    sendPrompt(value) {\n      const text = String(value || \"\").trim()\n      if (!text || this.waiting) {\n        return\n      }\n      const id = \"chat-\" + Date.now().toString(36) + \"-\" + Math.random().toString(36).slice(2, 7)\n      this.draft = \"\"\n      this.chatOpen = true\n      this.waiting = true\n      this.pendingId = id + \"-pending\"\n      this.messages.push({ id, role: \"user\", text, meta: \"You\" })\n      this.messages.push({ id: this.pendingId, role: \"assistant\", text: \"Thinking with Gemma 3 1B...\", meta: \"AI request\" })\n      this.$nextTick(this.scrollToBottom)\n      this.callChat({\n        id,\n        token: this.authToken,\n        text,\n        history: this.messages.slice(-8).map(function (item) {\n          return { role: item.role, text: item.text }\n        })\n      })\n    },\n    async requestJson(endpoint, payload) {\n      const response = await fetch(endpoint, {\n        method: \"POST\",\n        headers: { \"Content-Type\": \"application/json\" },\n        body: JSON.stringify(payload || {})\n      })\n      let data = {}\n      try {\n        data = await response.json()\n      } catch (error) {\n        data = {}\n      }\n      if (!response.ok && !data.message && !data.answer) {\n        throw new Error(\"Request failed\")\n      }\n      return data\n    },\n    async callAuth(action, payload) {\n      try {\n        const data = await this.requestJson(\"/energy-monitor/auth\", Object.assign({ action }, payload || {}))\n        this.handleNodeMessage({ topic: \"auth.result\", payload: data })\n      } catch (error) {\n        this.authChecking = false\n        this.loginError = \"The login service is unavailable.\"\n      }\n    },\n    async callChat(payload) {\n      try {\n        const data = await this.requestJson(\"/energy-monitor/chat\", payload)\n        this.finishChatReply(data)\n      } catch (error) {\n        this.finishChatReply({\n          fallback: true,\n          answer: \"The chatbot service is unavailable. Please refresh Node-RED and try again.\",\n          model: \"Project AI fallback\"\n        })\n      }\n    },\n    handleNodeMessage(msg) {\n      if (!msg || !msg.topic) {\n        return\n      }\n      const payload = msg.payload || {}\n      if (msg.topic === \"auth.result\") {\n        this.authChecking = false\n        if (payload.ok) {\n          this.isAuthenticated = true\n          this.setAuthLocked(false)\n          this.loginError = \"\"\n          this.authToken = payload.token || this.authToken\n          this.username = payload.username || this.username\n          this.password = \"\"\n          window.sessionStorage.setItem(\"energyMonitorAuthToken\", this.authToken)\n          window.sessionStorage.setItem(\"energyMonitorUser\", this.username)\n        } else {\n          this.clearSession()\n          this.loginError = payload.message || \"Sign in failed.\"\n        }\n      }\n      if (msg.topic === \"auth.required\") {\n        this.clearSession()\n        this.loginError = payload.message || \"Please sign in again.\"\n      }\n      if (msg.topic === \"chat.reply\") {\n        this.finishChatReply(payload)\n      }\n    },\n    finishChatReply(payload) {\n      const text = String(payload.answer || \"I could not produce a reliable answer. Please refresh the dashboard and try again.\")\n      const meta = payload.fallback ? \"Project AI fallback\" : (payload.model || \"gemma3:1b\")\n      if (this.pendingId) {\n        const index = this.messages.findIndex((message) => message.id === this.pendingId)\n        if (index >= 0) {\n          this.messages.splice(index, 1, {\n            id: \"assistant-\" + Date.now().toString(36),\n            role: \"assistant\",\n            text,\n            meta\n          })\n        } else {\n          this.messages.push({ id: \"assistant-\" + Date.now().toString(36), role: \"assistant\", text, meta })\n        }\n      } else {\n        this.messages.push({ id: \"assistant-\" + Date.now().toString(36), role: \"assistant\", text, meta })\n      }\n      this.modelStatus = payload.fallback ? \"Fallback project AI active\" : \"Gemma 3 1B response\"\n      this.pendingId = \"\"\n      this.waiting = false\n      this.$nextTick(this.scrollToBottom)\n    },\n    scrollToBottom() {\n      const list = this.$refs.messageList\n      if (list) {\n        list.scrollTop = list.scrollHeight\n      }\n    }\n  }\n}\n</script>\n\n<style>\n.eco-chat-host,\n.eco-chat-host .nrdb-ui-template,\n.eco-chat-host .v-card,\n.eco-chat-host .v-card-text {\n  min-height: 0 !important;\n  height: 0 !important;\n  overflow: visible !important;\n  padding: 0 !important;\n  border: 0 !important;\n  box-shadow: none !important;\n  background: transparent !important;\n}\n\nhtml.energy-auth-locked,\nbody.energy-auth-locked {\n  overflow: hidden !important;\n}\n\nbody.energy-auth-locked .v-toolbar.v-app-bar {\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n\n.eco-auth-chat-shell {\n  position: fixed;\n  inset: 0;\n  z-index: 3000;\n  pointer-events: none;\n  font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", sans-serif;\n}\n\n.eco-auth-chat-shell button,\n.eco-auth-chat-shell input {\n  font: inherit;\n}\n\n.eco-login-overlay {\n  position: fixed;\n  inset: 0;\n  z-index: 3100;\n  display: grid;\n  place-items: center;\n  padding: 24px;\n  pointer-events: auto;\n  background:\n    radial-gradient(circle at 50% 12%, rgba(232, 247, 255, 0.95), transparent 34%),\n    linear-gradient(180deg, #f8fafc 0%, #eef3f8 56%, #f7f8fb 100%);\n  backdrop-filter: none;\n  -webkit-backdrop-filter: none;\n}\n\n.eco-login-card {\n  width: min(392px, 100%);\n  border-radius: 8px;\n  border: 1px solid rgba(60, 60, 67, 0.14);\n  background: rgba(255, 255, 255, 0.92);\n  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);\n  padding: 24px;\n  color: #1d1d1f;\n}\n\n.eco-login-mascot {\n  width: 80px;\n  height: 80px;\n  margin: 0 auto 10px;\n}\n\n.eco-login-mascot svg {\n  width: 100%;\n  height: 100%;\n  display: block;\n}\n\n.eco-login-card h1 {\n  margin: 0;\n  text-align: center;\n  font-size: 28px;\n  line-height: 1.12;\n  letter-spacing: 0;\n  font-weight: 750;\n}\n\n.eco-login-subtitle {\n  margin: 8px 0 20px;\n  text-align: center;\n  color: #6e6e73;\n  font-size: 14px;\n}\n\n.eco-login-card label {\n  display: grid;\n  gap: 7px;\n  margin-top: 12px;\n  color: #1d1d1f;\n  font-weight: 650;\n  font-size: 13px;\n}\n\n.eco-login-card input,\n.eco-chat-compose input {\n  width: 100%;\n  min-width: 0;\n  border: 1px solid rgba(60, 60, 67, 0.18);\n  border-radius: 8px;\n  background: rgba(255, 255, 255, 0.9);\n  color: #1d1d1f;\n  outline: none;\n}\n\n.eco-login-card input {\n  min-height: 44px;\n  padding: 0 12px;\n}\n\n.eco-login-card input:focus,\n.eco-chat-compose input:focus {\n  border-color: #0a84ff;\n  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.14);\n}\n\n.eco-login-error {\n  min-height: 20px;\n  margin: 10px 0 0;\n  color: #b91c1c;\n  font-size: 13px;\n}\n\n.eco-login-card button,\n.eco-chat-compose button,\n.eco-chat-quick button {\n  border: 0;\n  border-radius: 8px;\n  cursor: pointer;\n  transition: transform 140ms ease, box-shadow 140ms ease, opacity 140ms ease;\n}\n\n.eco-login-card button {\n  width: 100%;\n  min-height: 44px;\n  margin-top: 16px;\n  background: #0a84ff;\n  color: #fff;\n  font-weight: 700;\n  box-shadow: 0 10px 22px rgba(10, 132, 255, 0.22);\n}\n\n.eco-login-card button:disabled,\n.eco-chat-compose button:disabled {\n  cursor: not-allowed;\n  opacity: 0.58;\n  box-shadow: none;\n}\n\n.eco-ai-orb {\n  position: fixed;\n  right: 22px;\n  bottom: 22px;\n  z-index: 3050;\n  display: grid;\n  justify-items: center;\n  gap: 3px;\n  width: 72px;\n  min-height: 82px;\n  border: 0;\n  background: transparent;\n  color: #1d1d1f;\n  pointer-events: auto;\n  cursor: pointer;\n}\n\n.eco-ai-orb svg {\n  width: 62px;\n  height: 62px;\n  border-radius: 50%;\n  box-shadow: 0 14px 28px rgba(15, 23, 42, 0.2);\n}\n\n.eco-ai-orb span {\n  display: block;\n  max-width: 72px;\n  border-radius: 8px;\n  padding: 3px 7px;\n  background: rgba(255, 255, 255, 0.9);\n  border: 1px solid rgba(60, 60, 67, 0.12);\n  color: #1d1d1f;\n  font-size: 12px;\n  font-weight: 720;\n  line-height: 1.1;\n  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);\n}\n\n.eco-ai-orb:hover,\n.eco-login-card button:hover:not(:disabled),\n.eco-chat-compose button:hover:not(:disabled),\n.eco-chat-quick button:hover {\n  transform: translateY(-1px);\n}\n\n.eco-chat-panel {\n  position: fixed;\n  right: 20px;\n  bottom: 104px;\n  z-index: 3060;\n  display: grid;\n  grid-template-rows: auto auto minmax(0, 1fr) auto;\n  width: min(396px, calc(100vw - 32px));\n  height: min(620px, calc(100vh - 136px));\n  border-radius: 8px;\n  border: 1px solid rgba(60, 60, 67, 0.14);\n  background: rgba(255, 255, 255, 0.92);\n  color: #1d1d1f;\n  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.2);\n  backdrop-filter: blur(22px) saturate(1.35);\n  -webkit-backdrop-filter: blur(22px) saturate(1.35);\n  overflow: hidden;\n  pointer-events: auto;\n}\n\n.eco-chat-header {\n  display: grid;\n  grid-template-columns: 46px minmax(0, 1fr) 36px;\n  align-items: center;\n  gap: 10px;\n  padding: 14px;\n  border-bottom: 1px solid rgba(60, 60, 67, 0.12);\n}\n\n.eco-chat-avatar,\n.eco-chat-avatar svg {\n  width: 42px;\n  height: 42px;\n}\n\n.eco-chat-header h2 {\n  margin: 0;\n  font-size: 16px;\n  line-height: 1.15;\n  font-weight: 760;\n  letter-spacing: 0;\n}\n\n.eco-chat-header p {\n  margin: 3px 0 0;\n  color: #6e6e73;\n  font-size: 12px;\n}\n\n.eco-chat-icon-button {\n  width: 34px;\n  height: 34px;\n  border: 1px solid rgba(60, 60, 67, 0.12);\n  border-radius: 8px;\n  background: rgba(248, 250, 252, 0.9);\n  color: #1d1d1f;\n  font-weight: 800;\n}\n\n.eco-chat-quick {\n  display: flex;\n  gap: 8px;\n  padding: 10px 12px;\n  overflow-x: auto;\n  border-bottom: 1px solid rgba(60, 60, 67, 0.08);\n}\n\n.eco-chat-quick button {\n  flex: 0 0 auto;\n  min-height: 34px;\n  padding: 0 10px;\n  background: rgba(10, 132, 255, 0.1);\n  color: #0057b8;\n  font-size: 12px;\n  font-weight: 650;\n  white-space: nowrap;\n}\n\n.eco-chat-messages {\n  min-height: 0;\n  overflow-y: auto;\n  padding: 14px 12px;\n  background: linear-gradient(180deg, rgba(248, 250, 252, 0.82), rgba(255, 255, 255, 0.92));\n}\n\n.eco-chat-message {\n  display: flex;\n  margin: 0 0 10px;\n}\n\n.eco-chat-message-user {\n  justify-content: flex-end;\n}\n\n.eco-chat-bubble {\n  max-width: min(82%, 310px);\n  border-radius: 8px;\n  padding: 10px 11px;\n  border: 1px solid rgba(60, 60, 67, 0.1);\n  background: #fff;\n  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.07);\n}\n\n.eco-chat-message-user .eco-chat-bubble {\n  background: #0a84ff;\n  color: #fff;\n  border-color: rgba(10, 132, 255, 0.26);\n}\n\n.eco-chat-bubble p {\n  margin: 0;\n  line-height: 1.36;\n  font-size: 14px;\n  overflow-wrap: anywhere;\n}\n\n.eco-chat-bubble small {\n  display: block;\n  margin-top: 6px;\n  color: #6e6e73;\n  font-size: 11px;\n}\n\n.eco-chat-message-user .eco-chat-bubble small {\n  color: rgba(255, 255, 255, 0.82);\n}\n\n.eco-chat-compose {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) auto;\n  gap: 8px;\n  padding: 12px;\n  border-top: 1px solid rgba(60, 60, 67, 0.12);\n  background: rgba(255, 255, 255, 0.94);\n}\n\n.eco-chat-compose input {\n  min-height: 42px;\n  padding: 0 11px;\n  font-size: 14px;\n}\n\n.eco-chat-compose button {\n  min-height: 42px;\n  padding: 0 14px;\n  background: #34c759;\n  color: #fff;\n  font-size: 14px;\n  font-weight: 720;\n}\n\n@media (max-width: 700px) {\n\n  .eco-ai-orb {\n    right: 14px;\n    bottom: max(14px, env(safe-area-inset-bottom));\n    width: 62px;\n    min-height: 72px;\n  }\n\n  .eco-ai-orb svg {\n    width: 54px;\n    height: 54px;\n  }\n\n  .eco-ai-orb span {\n    max-width: 62px;\n    font-size: 11px;\n  }\n\n  .eco-chat-panel {\n    inset: auto 10px max(84px, calc(env(safe-area-inset-bottom) + 84px)) 10px;\n    width: auto;\n    height: min(620px, calc(100vh - 116px));\n  }\n\n  .eco-login-overlay {\n    padding: 16px;\n  }\n\n  .eco-login-card {\n    padding: 20px;\n  }\n}\n</style>",
+    "storeOutMessages": true,
+    "passthru": true,
+    "resendOnRefresh": true,
+    "templateScope": "widget:ui",
+    "className": "eco-chat-host",
+    "x": 250,
+    "y": 780,
+    "wires": [
+      [
+        "fn_auth_chat_router"
+      ]
+    ]
+  },
+  {
+    "id": "fn_auth_chat_router",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "Dashboard login and chat router",
+    "func": "const USERNAME = \"student\";\nconst PASSWORD = \"IoT2026!\";\nconst SESSION_TTL_MS = 12 * 60 * 60 * 1000;\n\nfunction now() {\n    return Date.now();\n}\n\nfunction cleanSessions(sessions) {\n    const cutoff = now() - SESSION_TTL_MS;\n    Object.keys(sessions).forEach((token) => {\n        if (!sessions[token] || sessions[token].lastSeen < cutoff) {\n            delete sessions[token];\n        }\n    });\n    return sessions;\n}\n\nfunction createToken() {\n    return now().toString(36) + \"-\" + Math.random().toString(36).slice(2, 12) + \"-\" + Math.random().toString(36).slice(2, 8);\n}\n\nfunction authResult(ok, message, token, username) {\n    return {\n        topic: \"auth.result\",\n        payload: {\n            ok,\n            message,\n            token: token || \"\",\n            username: username || \"\"\n        }\n    };\n}\n\nlet sessions = cleanSessions(flow.get(\"dashboardSessions\") || {});\nconst topic = msg.topic || \"\";\nconst payload = msg.payload || {};\n\nif (topic === \"auth.login\") {\n    const username = String(payload.username || \"\").trim();\n    const password = String(payload.password || \"\");\n    if (username === USERNAME && password === PASSWORD) {\n        const token = createToken();\n        sessions[token] = { username, createdAt: now(), lastSeen: now() };\n        flow.set(\"dashboardSessions\", sessions);\n        return [authResult(true, \"Signed in.\", token, username), null];\n    }\n    flow.set(\"dashboardSessions\", sessions);\n    return [authResult(false, \"Invalid username or password.\", \"\", \"\"), null];\n}\n\nif (topic === \"auth.resume\") {\n    const token = String(payload.token || \"\");\n    if (token && sessions[token]) {\n        sessions[token].lastSeen = now();\n        flow.set(\"dashboardSessions\", sessions);\n        return [authResult(true, \"Session restored.\", token, sessions[token].username), null];\n    }\n    flow.set(\"dashboardSessions\", sessions);\n    return [authResult(false, \"Session expired. Please sign in again.\", \"\", \"\"), null];\n}\n\nif (topic === \"auth.logout\") {\n    const token = String(payload.token || \"\");\n    if (token && sessions[token]) {\n        delete sessions[token];\n    }\n    flow.set(\"dashboardSessions\", sessions);\n    return [authResult(false, \"Signed out.\", \"\", \"\"), null];\n}\n\nif (topic === \"chat.user\") {\n    const token = String(payload.token || \"\");\n    if (!token || !sessions[token]) {\n        flow.set(\"dashboardSessions\", sessions);\n        return [{ topic: \"auth.required\", payload: { message: \"Please sign in again before chatting.\" } }, null];\n    }\n\n    sessions[token].lastSeen = now();\n    flow.set(\"dashboardSessions\", sessions);\n\n    const text = String(payload.text || \"\").trim().slice(0, 500);\n    if (!text) {\n        return [{ topic: \"chat.reply\", payload: { id: payload.id || \"\", fallback: true, answer: \"Please type a question about the energy dashboard.\" } }, null];\n    }\n\n    msg.payload = {\n        id: String(payload.id || now()),\n        text,\n        history: Array.isArray(payload.history) ? payload.history.slice(-8) : []\n    };\n    msg.user = { username: sessions[token].username };\n    return [null, msg];\n}\n\nreturn [null, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 570,
+    "y": 780,
+    "wires": [
+      [
+        "ui_template_ai_login_chatbot"
+      ],
+      [
+        "fn_build_chat_context"
+      ]
+    ]
+  },
+  {
+    "id": "fn_build_chat_context",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "Build Gemma chatbot context",
+    "func": "function round(value, places) {\n    const factor = Math.pow(10, places || 0);\n    return Math.round(value * factor) / factor;\n}\n\nfunction formatUtc(value) {\n    const number = Number(value);\n    if (!Number.isFinite(number)) {\n        return \"unavailable\";\n    }\n    return new Date(number).toISOString().replace(\"T\", \" \").slice(0, 16) + \" UTC\";\n}\n\nfunction metricLine(label, value, unit) {\n    if (value === null || value === undefined || value === \"\" || !Number.isFinite(Number(value))) {\n        return label + \": unavailable\";\n    }\n    return label + \": \" + round(Number(value), 1) + (unit ? \" \" + unit : \"\");\n}\n\nfunction buildFallback(question, latest, ai, eco) {\n    if (!latest) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. Fresh energy data is currently unavailable. Please refresh the flow before starting any flexible load.\";\n    }\n\n    const q = String(question || \"\").toLowerCase();\n    const summary = \"Current intensity is \" + round(latest.currentValue, 0) + \" gCO2/kWh, risk is \" + latest.risk + \", and the best low-carbon time is \" + formatUtc(latest.bestTime) + \".\";\n    const saving = \"Shifting 1 kWh could save about \" + round(latest.savingPerKwh || 0, 0) + \" gCO2.\";\n    const aiText = ai ? \" AI Coach reports \" + ai.shiftProbability + \"% shift probability, \" + ai.anomalyScore + \"% anomaly score, and \" + ai.badge + \" badge.\" : \" AI Coach is waiting for valid features.\";\n\n    if (q.includes(\"charge\") || q.includes(\"run\") || q.includes(\"delay\") || q.includes(\"shift\")) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. \" + summary + \" Recommendation: \" + latest.decision + \". \" + saving + aiText;\n    }\n    if (q.includes(\"risk\")) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. \" + summary + \" The risk level comes from thresholding the current carbon intensity and checking low-carbon supply.\";\n    }\n    if (q.includes(\"coach\") || q.includes(\"ai\") || q.includes(\"model\")) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback.\" + aiText + \" The AI Coach combines a lightweight anomaly detector with a fixed-weight neural network.\";\n    }\n    if (q.includes(\"best\") || q.includes(\"time\") || q.includes(\"window\")) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. The best forecast window is \" + formatUtc(latest.bestTime) + \", with about \" + round(latest.bestValue, 0) + \" gCO2/kWh. \" + saving;\n    }\n\n    return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. \" + summary + \" \" + saving + aiText;\n}\n\nconst chatInput = msg.payload || {};\nconst question = String(chatInput.text || \"\").trim();\nconst latest = flow.get(\"energyLatest\");\nconst ai = flow.get(\"aiLatest\");\nconst eco = flow.get(\"ecoPlanner\") || {};\n\nconst latestSummary = latest\n    ? [\n        metricLine(\"Current carbon intensity\", latest.currentValue, \"gCO2/kWh\"),\n        metricLine(\"Best forecast intensity\", latest.bestValue, \"gCO2/kWh\"),\n        \"Best forecast time: \" + formatUtc(latest.bestTime),\n        metricLine(\"Low-carbon index\", latest.lowCarbonIndex, \"/100\"),\n        metricLine(\"Renewable share\", latest.renewableShare, \"%\"),\n        metricLine(\"Low-carbon supply\", latest.lowCarbonShare, \"%\"),\n        metricLine(\"Potential saving per shifted kWh\", latest.savingPerKwh, \"gCO2\"),\n        \"Risk level: \" + (latest.risk || \"unavailable\"),\n        \"Dashboard decision: \" + (latest.decision || \"unavailable\")\n    ].join(\"\\n\")\n    : \"Energy data is unavailable.\";\n\nconst aiSummary = ai\n    ? [\n        \"AI Coach badge: \" + ai.badge,\n        \"AI classification: \" + ai.classification,\n        \"Shift probability: \" + ai.shiftProbability + \"%\",\n        \"Carbon risk probability: \" + ai.carbonRiskProbability + \"%\",\n        \"Anomaly score: \" + ai.anomalyScore + \"%\",\n        \"AI confidence: \" + ai.aiConfidence + \"%\",\n        \"Coach message: \" + ai.coachMessage\n    ].join(\"\\n\")\n    : \"AI Coach data is unavailable.\";\n\nconst ecoSummary = [\n    \"Selected Eco Quest appliance: \" + (eco.appliance || \"ev_charge\"),\n    \"Selected load size: \" + (Number.isFinite(Number(eco.kwh)) ? Number(eco.kwh) : 12) + \" kWh\"\n].join(\"\\n\");\n\nmsg.chat = {\n    id: chatInput.id || Date.now().toString(),\n    question,\n    fallbackAnswer: buildFallback(question, latest, ai, eco),\n    metricsAvailable: Boolean(latest),\n    model: \"gemma3:1b\"\n};\n\nmsg.url = \"http://127.0.0.1:11434/api/chat\";\nmsg.method = \"POST\";\nmsg.headers = { \"Content-Type\": \"application/json\" };\nmsg.requestTimeout = 15000;\nmsg.payload = {\n    model: \"gemma3:1b\",\n    stream: false,\n    options: {\n        temperature: 0.25,\n        num_predict: 180\n    },\n    messages: [\n        {\n            role: \"system\",\n            content: \"You are Eco Quest AI, a concise English chatbot for a Raspberry Pi Node-RED energy monitoring dashboard. Use only the provided dashboard context. Give practical low-carbon energy advice, explain risk/AI Coach/Eco Quest clearly, and keep replies under 110 words. If data is unavailable, say so plainly. Do not claim you can control appliances or fetch external data.\"\n        },\n        {\n            role: \"user\",\n            content: \"Dashboard context:\\n\" + latestSummary + \"\\n\\nAI Coach context:\\n\" + aiSummary + \"\\n\\nEco Quest context:\\n\" + ecoSummary + \"\\n\\nUser question: \" + question\n        }\n    ]\n};\n\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 880,
+    "y": 780,
+    "wires": [
+      [
+        "http_gemma_chat"
+      ]
+    ]
+  },
+  {
+    "id": "http_gemma_chat",
+    "type": "http request",
+    "z": "tab_energy_monitor",
+    "name": "POST gemma3:1b chat",
+    "method": "POST",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": true,
+    "headers": [],
+    "x": 1160,
+    "y": 780,
+    "wires": [
+      [
+        "fn_parse_chat_response"
+      ]
+    ]
+  },
+  {
+    "id": "fn_parse_chat_response",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "Parse chatbot response or fallback",
+    "func": "function cleanText(value) {\n    return String(value === null || value === undefined ? \"\" : value)\n        .replace(/<[^>]*>/g, \"\")\n        .replace(/\\s+/g, \" \")\n        .trim();\n}\n\nconst chat = msg.chat || {};\nconst statusCode = Number(msg.statusCode);\nconst failedHttp = msg.error || (Number.isFinite(statusCode) && (statusCode < 200 || statusCode >= 300));\nlet answer = \"\";\nlet fallback = false;\n\nif (!failedHttp) {\n    if (msg.payload && msg.payload.message && msg.payload.message.content) {\n        answer = msg.payload.message.content;\n    } else if (msg.payload && msg.payload.response) {\n        answer = msg.payload.response;\n    }\n}\n\nanswer = cleanText(answer);\nif (!answer) {\n    fallback = true;\n    answer = cleanText(chat.fallbackAnswer || \"The local gemma3:1b model is not available, so I am using the dashboard fallback. Please refresh the energy data and try again.\");\n}\n\nif (answer.length > 900) {\n    answer = answer.slice(0, 897) + \"...\";\n}\n\nmsg.topic = \"chat.reply\";\nmsg.headers = { \"Content-Type\": \"application/json\" };\nmsg.payload = {\n    id: chat.id || \"\",\n    answer,\n    fallback,\n    model: fallback ? \"Project AI fallback\" : \"gemma3:1b\",\n    metricsAvailable: Boolean(chat.metricsAvailable),\n    receivedAt: new Date().toISOString()\n};\n\nif (msg.res) {\n    return [null, msg];\n}\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1430,
+    "y": 780,
+    "wires": [
+      [
+        "ui_template_ai_login_chatbot"
+      ],
+      [
+        "http_energy_chat_response"
+      ]
+    ]
+  },
+  {
+    "id": "http_energy_auth_in",
+    "type": "http in",
+    "z": "tab_energy_monitor",
+    "name": "POST dashboard auth",
+    "url": "/energy-monitor/auth",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 560,
+    "y": 850,
+    "wires": [
+      [
+        "fn_http_dashboard_auth"
+      ]
+    ]
+  },
+  {
+    "id": "fn_http_dashboard_auth",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "HTTP dashboard login service",
+    "func": "const USERNAME = \"student\";\nconst PASSWORD = \"IoT2026!\";\nconst SESSION_TTL_MS = 12 * 60 * 60 * 1000;\n\nfunction now() {\n    return Date.now();\n}\n\nfunction cleanSessions(sessions) {\n    const cutoff = now() - SESSION_TTL_MS;\n    Object.keys(sessions).forEach((token) => {\n        if (!sessions[token] || sessions[token].lastSeen < cutoff) {\n            delete sessions[token];\n        }\n    });\n    return sessions;\n}\n\nfunction createToken() {\n    return now().toString(36) + \"-\" + Math.random().toString(36).slice(2, 12) + \"-\" + Math.random().toString(36).slice(2, 8);\n}\n\nfunction respond(payload, statusCode) {\n    msg.statusCode = statusCode || 200;\n    msg.headers = { \"Content-Type\": \"application/json\" };\n    msg.payload = payload;\n    return msg;\n}\n\nlet sessions = cleanSessions(flow.get(\"dashboardSessions\") || {});\nconst body = msg.payload || {};\nconst action = String(body.action || \"\");\n\nif (action === \"login\") {\n    const username = String(body.username || \"\").trim();\n    const password = String(body.password || \"\");\n    if (username === USERNAME && password === PASSWORD) {\n        const token = createToken();\n        sessions[token] = { username, createdAt: now(), lastSeen: now() };\n        flow.set(\"dashboardSessions\", sessions);\n        return respond({ ok: true, message: \"Signed in.\", token, username });\n    }\n    flow.set(\"dashboardSessions\", sessions);\n    return respond({ ok: false, message: \"Invalid username or password.\", token: \"\", username: \"\" });\n}\n\nif (action === \"resume\") {\n    const token = String(body.token || \"\");\n    if (token && sessions[token]) {\n        sessions[token].lastSeen = now();\n        flow.set(\"dashboardSessions\", sessions);\n        return respond({ ok: true, message: \"Session restored.\", token, username: sessions[token].username });\n    }\n    flow.set(\"dashboardSessions\", sessions);\n    return respond({ ok: false, message: \"Session expired. Please sign in again.\", token: \"\", username: \"\" });\n}\n\nif (action === \"logout\") {\n    const token = String(body.token || \"\");\n    if (token && sessions[token]) {\n        delete sessions[token];\n    }\n    flow.set(\"dashboardSessions\", sessions);\n    return respond({ ok: false, message: \"Signed out.\", token: \"\", username: \"\" });\n}\n\nflow.set(\"dashboardSessions\", sessions);\nreturn respond({ ok: false, message: \"Unsupported authentication action.\", token: \"\", username: \"\" }, 400);",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 850,
+    "y": 850,
+    "wires": [
+      [
+        "http_energy_auth_response"
+      ]
+    ]
+  },
+  {
+    "id": "http_energy_auth_response",
+    "type": "http response",
+    "z": "tab_energy_monitor",
+    "name": "auth response",
+    "statusCode": "",
+    "headers": {},
+    "x": 1130,
+    "y": 850,
+    "wires": []
+  },
+  {
+    "id": "http_energy_chat_in",
+    "type": "http in",
+    "z": "tab_energy_monitor",
+    "name": "POST chatbot question",
+    "url": "/energy-monitor/chat",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 560,
+    "y": 910,
+    "wires": [
+      [
+        "fn_http_chat_gate"
+      ]
+    ]
+  },
+  {
+    "id": "fn_http_chat_gate",
+    "type": "function",
+    "z": "tab_energy_monitor",
+    "name": "HTTP chatbot auth gate",
+    "func": "const SESSION_TTL_MS = 12 * 60 * 60 * 1000;\n\nfunction now() {\n    return Date.now();\n}\n\nfunction round(value, places) {\n    const factor = Math.pow(10, places || 0);\n    return Math.round(value * factor) / factor;\n}\n\nfunction formatUtc(value) {\n    const number = Number(value);\n    if (!Number.isFinite(number)) {\n        return \"unavailable\";\n    }\n    return new Date(number).toISOString().replace(\"T\", \" \").slice(0, 16) + \" UTC\";\n}\n\nfunction response(payload, statusCode) {\n    msg.statusCode = statusCode || 200;\n    msg.headers = { \"Content-Type\": \"application/json\" };\n    msg.payload = payload;\n    return msg;\n}\n\nfunction fallbackAnswer(question) {\n    const latest = flow.get(\"energyLatest\");\n    const ai = flow.get(\"aiLatest\");\n    if (!latest) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. Fresh energy data is currently unavailable. Please refresh the flow before starting any flexible load.\";\n    }\n\n    const q = String(question || \"\").toLowerCase();\n    const summary = \"Current intensity is \" + round(latest.currentValue, 0) + \" gCO2/kWh, risk is \" + latest.risk + \", and the best low-carbon time is \" + formatUtc(latest.bestTime) + \".\";\n    const saving = \"Shifting 1 kWh could save about \" + round(latest.savingPerKwh || 0, 0) + \" gCO2.\";\n    const aiText = ai ? \" AI Coach reports \" + ai.shiftProbability + \"% shift probability, \" + ai.anomalyScore + \"% anomaly score, and \" + ai.badge + \" badge.\" : \" AI Coach is waiting for valid features.\";\n\n    if (q.includes(\"charge\") || q.includes(\"run\") || q.includes(\"delay\") || q.includes(\"shift\")) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. \" + summary + \" Recommendation: \" + latest.decision + \". \" + saving + aiText;\n    }\n    if (q.includes(\"risk\")) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. \" + summary + \" The risk level comes from thresholding the current carbon intensity and checking low-carbon supply.\";\n    }\n    if (q.includes(\"coach\") || q.includes(\"ai\") || q.includes(\"model\")) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback.\" + aiText + \" The AI Coach combines a lightweight anomaly detector with a fixed-weight neural network.\";\n    }\n    if (q.includes(\"best\") || q.includes(\"time\") || q.includes(\"window\")) {\n        return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. The best forecast window is \" + formatUtc(latest.bestTime) + \", with about \" + round(latest.bestValue, 0) + \" gCO2/kWh. \" + saving;\n    }\n\n    return \"The local gemma3:1b model is not available, so I am using the dashboard fallback. \" + summary + \" \" + saving + aiText;\n}\n\nlet sessions = flow.get(\"dashboardSessions\") || {};\nconst cutoff = now() - SESSION_TTL_MS;\nObject.keys(sessions).forEach((token) => {\n    if (!sessions[token] || sessions[token].lastSeen < cutoff) {\n        delete sessions[token];\n    }\n});\n\nconst body = msg.payload || {};\nconst token = String(body.token || \"\");\nif (!token || !sessions[token]) {\n    flow.set(\"dashboardSessions\", sessions);\n    return [null, response({\n        id: body.id || \"\",\n        fallback: true,\n        answer: \"Please sign in again before chatting.\",\n        model: \"Project AI fallback\"\n    }, 401)];\n}\n\nsessions[token].lastSeen = now();\nflow.set(\"dashboardSessions\", sessions);\n\nconst text = String(body.text || \"\").trim().slice(0, 500);\nif (!text) {\n    return [null, response({\n        id: body.id || \"\",\n        fallback: true,\n        answer: \"Please type a question about the energy dashboard.\",\n        model: \"Project AI fallback\"\n    })];\n}\n\nif (flow.get(\"ollamaChatEnabled\") !== true) {\n    return [null, response({\n        id: String(body.id || now()),\n        fallback: true,\n        answer: fallbackAnswer(text),\n        model: \"Project AI fallback\",\n        metricsAvailable: Boolean(flow.get(\"energyLatest\")),\n        receivedAt: new Date().toISOString()\n    })];\n}\n\nmsg.payload = {\n    id: String(body.id || now()),\n    text,\n    history: Array.isArray(body.history) ? body.history.slice(-8) : []\n};\nmsg.user = { username: sessions[token].username };\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 850,
+    "y": 910,
+    "wires": [
+      [
+        "fn_build_chat_context"
+      ],
+      [
+        "http_energy_chat_response"
+      ]
+    ]
+  },
+  {
+    "id": "http_energy_chat_response",
+    "type": "http response",
+    "z": "tab_energy_monitor",
+    "name": "chat response",
+    "statusCode": "",
+    "headers": {},
+    "x": 1720,
+    "y": 820,
+    "wires": []
+  },
+  {
+    "id": "ui_page_current",
+    "type": "ui-page",
+    "name": "Current Metrics",
+    "ui": "ui_base_energy",
+    "path": "/current",
+    "icon": "gauge",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 2,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_page_decision",
+    "type": "ui-page",
+    "name": "Decision Support",
+    "ui": "ui_base_energy",
+    "path": "/decision",
+    "icon": "lightbulb-on",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 3,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_page_ai_coach",
+    "type": "ui-page",
+    "name": "AI Coach",
+    "ui": "ui_base_energy",
+    "path": "/ai-coach",
+    "icon": "robot",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 4,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_page_eco_quest",
+    "type": "ui-page",
+    "name": "Eco Quest",
+    "ui": "ui_base_energy",
+    "path": "/eco-quest",
+    "icon": "trophy",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 5,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_page_forecast",
+    "type": "ui-page",
+    "name": "Forecast",
+    "ui": "ui_base_energy",
+    "path": "/forecast",
+    "icon": "chart-line",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 6,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_page_generation",
+    "type": "ui-page",
+    "name": "Generation Mix",
+    "ui": "ui_base_energy",
+    "path": "/generation",
+    "icon": "transmission-tower",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 7,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_page_evidence",
+    "type": "ui-page",
+    "name": "Evidence",
+    "ui": "ui_base_energy",
+    "path": "/evidence",
+    "icon": "clipboard-text",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 8,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_group_current",
+    "type": "ui-group",
+    "name": "Current Metrics",
+    "page": "ui_page_current",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-current",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_group_decision",
+    "type": "ui-group",
+    "name": "Decision Support",
+    "page": "ui_page_decision",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-decision",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_group_forecast",
+    "type": "ui-group",
+    "name": "Forecast",
+    "page": "ui_page_forecast",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-forecast",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_group_generation",
+    "type": "ui-group",
+    "name": "Generation Mix",
+    "page": "ui_page_generation",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-generation",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_group_architecture",
+    "type": "ui-group",
+    "name": "Architecture",
+    "page": "ui_page_energy",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-architecture",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_group_evidence",
+    "type": "ui-group",
+    "name": "Evidence",
+    "page": "ui_page_evidence",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-evidence",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_group_ai_coach",
+    "type": "ui-group",
+    "name": "AI Coach",
+    "page": "ui_page_ai_coach",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-ai",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_group_eco_quest",
+    "type": "ui-group",
+    "name": "Eco Quest",
+    "page": "ui_page_eco_quest",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-quest",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_page_energy",
+    "type": "ui-page",
+    "name": "Architecture",
+    "ui": "ui_base_energy",
+    "path": "/energy",
+    "icon": "home-analytics",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 1,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_base_energy",
+    "type": "ui-base",
+    "name": "Energy Monitor Dashboard",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control",
+      "ui-gauge",
+      "ui-chart",
+      "ui-table",
+      "ui-markdown",
+      "ui-text",
+      "ui-button",
+      "ui-slider",
+      "ui-template"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "temporary",
+    "titleBarStyle": "fixed",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": "5",
+    "showDisconnectNotification": true,
+    "allowInstall": true
+  },
+  {
+    "id": "ui_theme_energy",
+    "type": "ui-theme",
+    "name": "Energy Monitor Theme",
+    "colors": {
+      "surface": "#ffffff",
+      "primary": "#0a84ff",
+      "bgPage": "#f5f8fb",
+      "groupBg": "#ffffff",
+      "groupOutline": "#cdd7e3"
+    },
+    "sizes": {
+      "density": "default",
+      "pagePadding": "16px",
+      "groupGap": "16px",
+      "groupBorderRadius": "8px",
+      "widgetGap": "12px"
+    }
+  },
+  {
+    "id": "global_config_energy",
+    "type": "global-config",
+    "env": [],
+    "modules": {
+      "@flowfuse/node-red-dashboard": "1.30.2"
+    }
+  },
+  {
+    "id": "ui_page_profile",
+    "type": "ui-page",
+    "name": "Profile",
+    "ui": "ui_base_energy",
+    "path": "/profile",
+    "icon": "account-circle",
+    "layout": "grid",
+    "theme": "ui_theme_energy",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 9,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_group_profile",
+    "type": "ui-group",
+    "name": "Profile",
+    "page": "ui_page_profile",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "tech-module tech-profile",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_template_profile",
+    "type": "ui-template",
+    "z": "tab_energy_monitor",
+    "group": "ui_group_profile",
+    "page": "",
+    "ui": "",
+    "name": "Profile editor and logout",
+    "order": 1,
+    "width": "12",
+    "height": "9",
+    "head": "",
+    "format": "<template>\n  <div class=\"profile-console\">\n    <section class=\"profile-hero\">\n      <div class=\"profile-avatar\" aria-hidden=\"true\">\n        <svg viewBox=\"0 0 96 96\">\n          <defs>\n            <linearGradient id=\"profileAvatarRing\" x1=\"14\" x2=\"82\" y1=\"12\" y2=\"84\" gradientUnits=\"userSpaceOnUse\">\n              <stop stop-color=\"#0a84ff\"/>\n              <stop offset=\"0.55\" stop-color=\"#06b6d4\"/>\n              <stop offset=\"1\" stop-color=\"#8b5cf6\"/>\n            </linearGradient>\n          </defs>\n          <circle cx=\"48\" cy=\"48\" r=\"42\" fill=\"url(#profileAvatarRing)\"/>\n          <circle cx=\"48\" cy=\"48\" r=\"34\" fill=\"#f8fbff\"/>\n          <circle cx=\"48\" cy=\"38\" r=\"12\" fill=\"#142033\"/>\n          <path d=\"M25 72c4-16 42-16 46 0\" fill=\"#142033\"/>\n          <path d=\"M66 25c8-1 13 4 13 10-8 1-13-4-13-10z\" fill=\"#34c759\"/>\n        </svg>\n      </div>\n      <div class=\"profile-hero-copy\">\n        <p class=\"profile-kicker\">Signed in profile</p>\n        <h2>{{ displayName }}</h2>\n        <p>{{ profile.role || \"Energy Monitor user\" }} - {{ sessionUser }}</p>\n      </div>\n      <button class=\"profile-logout-button\" type=\"button\" @click=\"requestLogout\">\n        <span aria-hidden=\"true\"></span>\n        Logout\n      </button>\n    </section>\n\n    <form class=\"profile-form\" @submit.prevent=\"saveProfile\">\n      <label>\n        <span>Full name</span>\n        <input v-model=\"profile.fullName\" type=\"text\" maxlength=\"80\" placeholder=\"Your display name\">\n      </label>\n      <label>\n        <span>Email</span>\n        <input v-model=\"profile.email\" type=\"email\" maxlength=\"120\" placeholder=\"student@example.com\">\n      </label>\n      <label>\n        <span>Role</span>\n        <select v-model=\"profile.role\">\n          <option>Student</option>\n          <option>Energy manager</option>\n          <option>Facility operator</option>\n          <option>Researcher</option>\n          <option>Guest</option>\n        </select>\n      </label>\n      <label>\n        <span>Phone / room</span>\n        <input v-model=\"profile.contact\" type=\"text\" maxlength=\"80\" placeholder=\"Room, phone, or team\">\n      </label>\n      <label>\n        <span>Preferred flexible load</span>\n        <select v-model=\"profile.flexibleLoad\">\n          <option>EV charging</option>\n          <option>Washer</option>\n          <option>Dishwasher</option>\n          <option>Heat pump</option>\n          <option>Custom appliance</option>\n        </select>\n      </label>\n      <label>\n        <span>Notification preference</span>\n        <select v-model=\"profile.notification\">\n          <option>High-risk alerts only</option>\n          <option>Best low-carbon window</option>\n          <option>AI Coach changes</option>\n          <option>All dashboard events</option>\n        </select>\n      </label>\n      <label class=\"profile-wide\">\n        <span>Low-carbon goal</span>\n        <textarea v-model=\"profile.goal\" rows=\"4\" maxlength=\"240\" placeholder=\"Example: Shift EV charging to the cleanest forecast window.\"></textarea>\n      </label>\n\n      <div class=\"profile-actions profile-wide\">\n        <button type=\"submit\">Save profile</button>\n        <button type=\"button\" class=\"profile-secondary\" @click=\"resetProfile\">Reset form</button>\n        <p>{{ statusText }}</p>\n      </div>\n    </form>\n\n    <section class=\"profile-summary\">\n      <div>\n        <span>Stored locally</span>\n        <strong>{{ savedState }}</strong>\n      </div>\n      <div>\n        <span>Flexible load</span>\n        <strong>{{ profile.flexibleLoad }}</strong>\n      </div>\n      <div>\n        <span>Alert mode</span>\n        <strong>{{ profile.notification }}</strong>\n      </div>\n    </section>\n  </div>\n</template>\n\n<script>\nexport default {\n  data() {\n    return {\n      sessionUser: \"student\",\n      statusText: \"Add user information and save it for this browser.\",\n      savedState: \"Not saved yet\",\n      profile: {\n        fullName: \"\",\n        email: \"\",\n        role: \"Student\",\n        contact: \"\",\n        flexibleLoad: \"EV charging\",\n        notification: \"High-risk alerts only\",\n        goal: \"\"\n      }\n    }\n  },\n  computed: {\n    displayName() {\n      return this.profile.fullName || this.sessionUser || \"Energy Monitor User\"\n    }\n  },\n  mounted() {\n    this.sessionUser = window.sessionStorage.getItem(\"energyMonitorUser\") || \"student\"\n    this.loadProfile()\n  },\n  methods: {\n    defaultProfile() {\n      return {\n        fullName: \"\",\n        email: \"\",\n        role: \"Student\",\n        contact: \"\",\n        flexibleLoad: \"EV charging\",\n        notification: \"High-risk alerts only\",\n        goal: \"\"\n      }\n    },\n    loadProfile() {\n      try {\n        const saved = JSON.parse(window.localStorage.getItem(\"energyMonitorProfile\") || \"null\")\n        if (saved && typeof saved === \"object\") {\n          this.profile = Object.assign(this.defaultProfile(), saved)\n          this.savedState = \"Loaded from this browser\"\n          this.statusText = \"Profile loaded. You can update it at any time.\"\n        }\n      } catch (error) {\n        this.savedState = \"Unavailable\"\n        this.statusText = \"Saved profile data could not be read.\"\n      }\n    },\n    saveProfile() {\n      const cleaned = Object.assign(this.defaultProfile(), this.profile)\n      cleaned.fullName = String(cleaned.fullName || \"\").trim()\n      cleaned.email = String(cleaned.email || \"\").trim()\n      cleaned.contact = String(cleaned.contact || \"\").trim()\n      cleaned.goal = String(cleaned.goal || \"\").trim()\n      cleaned.updatedAt = new Date().toISOString()\n      this.profile = cleaned\n      window.localStorage.setItem(\"energyMonitorProfile\", JSON.stringify(cleaned))\n      this.savedState = \"Saved\"\n      this.statusText = \"Profile saved for this browser.\"\n      window.dispatchEvent(new CustomEvent(\"energy-monitor-profile-updated\", { detail: cleaned }))\n    },\n    resetProfile() {\n      this.profile = this.defaultProfile()\n      this.statusText = \"Form reset. Save again to replace the stored profile.\"\n      this.savedState = \"Editing\"\n    },\n    requestLogout() {\n      window.dispatchEvent(new CustomEvent(\"energy-monitor-logout\"))\n      setTimeout(function () {\n        window.location.href = \"/dashboard/energy\"\n      }, 180)\n    }\n  }\n}\n</script>\n\n<style>\n.profile-console {\n  display: grid;\n  gap: 18px;\n  color: #142033;\n}\n\n.profile-hero {\n  display: grid;\n  grid-template-columns: auto minmax(0, 1fr) auto;\n  align-items: center;\n  gap: 16px;\n  padding: 18px;\n  border-radius: 8px;\n  border: 1px solid rgba(10, 132, 255, 0.14);\n  background:\n    linear-gradient(135deg, rgba(239, 250, 255, 0.92), rgba(255, 255, 255, 0.72));\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);\n}\n\n.profile-avatar,\n.profile-avatar svg {\n  width: 72px;\n  height: 72px;\n}\n\n.profile-kicker {\n  margin: 0 0 4px;\n  color: #5f6f86;\n  font-size: 12px;\n  font-weight: 760;\n  text-transform: uppercase;\n  letter-spacing: 0;\n}\n\n.profile-hero h2 {\n  margin: 0;\n  font-size: 28px;\n  line-height: 1.08;\n  font-weight: 800;\n  letter-spacing: 0;\n}\n\n.profile-hero p {\n  margin: 5px 0 0;\n  color: #5f6f86;\n  font-size: 14px;\n}\n\n.profile-form {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 14px;\n}\n\n.profile-form label {\n  display: grid;\n  gap: 7px;\n  min-width: 0;\n  color: #142033;\n  font-size: 13px;\n  font-weight: 720;\n}\n\n.profile-form input,\n.profile-form select,\n.profile-form textarea {\n  width: 100%;\n  min-width: 0;\n  border: 1px solid rgba(30, 64, 175, 0.16);\n  border-radius: 8px;\n  background: rgba(255, 255, 255, 0.92);\n  color: #142033;\n  outline: none;\n  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.04);\n}\n\n.profile-form input,\n.profile-form select {\n  min-height: 42px;\n  padding: 0 12px;\n}\n\n.profile-form textarea {\n  resize: vertical;\n  padding: 11px 12px;\n  line-height: 1.4;\n}\n\n.profile-form input:focus,\n.profile-form select:focus,\n.profile-form textarea:focus {\n  border-color: #0a84ff;\n  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.14);\n}\n\n.profile-wide {\n  grid-column: 1 / -1;\n}\n\n.profile-actions {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  flex-wrap: wrap;\n}\n\n.profile-actions button,\n.profile-logout-button {\n  min-height: 40px;\n  border: 0;\n  border-radius: 8px;\n  padding: 0 16px;\n  cursor: pointer;\n  font-weight: 760;\n  transition: transform 140ms ease, box-shadow 140ms ease, opacity 140ms ease;\n}\n\n.profile-actions button {\n  background: linear-gradient(135deg, #0a84ff, #06b6d4);\n  color: #fff;\n  box-shadow: 0 12px 24px rgba(10, 132, 255, 0.18);\n}\n\n.profile-actions .profile-secondary {\n  background: rgba(255, 255, 255, 0.88);\n  color: #142033;\n  border: 1px solid rgba(30, 64, 175, 0.14);\n  box-shadow: none;\n}\n\n.profile-actions p {\n  margin: 0;\n  color: #5f6f86;\n  font-size: 13px;\n}\n\n.profile-logout-button {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  border: 1px solid rgba(239, 68, 68, 0.18);\n  background:\n    linear-gradient(135deg, rgba(255, 255, 255, 0.95), rgba(255, 245, 245, 0.9));\n  color: #b91c1c;\n  box-shadow: 0 12px 26px rgba(185, 28, 28, 0.10);\n}\n\n.profile-logout-button span {\n  width: 9px;\n  height: 9px;\n  border-radius: 50%;\n  background: linear-gradient(135deg, #ff3b30, #ff9f0a);\n  box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.12);\n}\n\n.profile-actions button:hover,\n.profile-logout-button:hover {\n  transform: translateY(-1px);\n}\n\n.profile-summary {\n  display: grid;\n  grid-template-columns: repeat(3, minmax(0, 1fr));\n  gap: 10px;\n}\n\n.profile-summary div {\n  min-width: 0;\n  border-radius: 8px;\n  border: 1px solid rgba(30, 64, 175, 0.12);\n  background: rgba(255, 255, 255, 0.76);\n  padding: 12px;\n}\n\n.profile-summary span,\n.profile-summary strong {\n  display: block;\n}\n\n.profile-summary span {\n  color: #5f6f86;\n  font-size: 12px;\n  font-weight: 720;\n  text-transform: uppercase;\n}\n\n.profile-summary strong {\n  margin-top: 5px;\n  color: #142033;\n  font-size: 15px;\n  overflow-wrap: anywhere;\n}\n\n@media (max-width: 700px) {\n  .profile-hero,\n  .profile-form,\n  .profile-summary {\n    grid-template-columns: 1fr;\n  }\n\n  .profile-hero {\n    text-align: left;\n  }\n\n  .profile-logout-button {\n    justify-self: start;\n  }\n\n  .profile-hero h2 {\n    font-size: 24px;\n  }\n}\n</style>",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "profile-template",
+    "x": 250,
+    "y": 840,
+    "wires": [
+      []
+    ]
+  }
+]

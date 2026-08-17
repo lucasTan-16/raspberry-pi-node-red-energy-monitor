@@ -1,0 +1,38 @@
+# JavaScript dependencies and Node-RED runtime state
+node_modules/
+.node-red/
+context/
+.config.nodes.json
+.config.runtime.json*
+.flows.json.backup
+flows_cred.json*
+
+# Local logs and repeated deployment snapshots
+*.log
+node-red-flows-backup-*.json
+/directory_tree.txt
+
+# Secrets and local service configuration (commit *.example templates only)
+*.env
+!*.env.example
+
+# Python and office temporary files
+__pycache__/
+*.py[cod]
+~$*.pptx
+
+# Native, kernel and bootloader build products
+native/edge-agent/bin/
+kernel/energy-pulse/*.o
+kernel/energy-pulse/*.ko
+kernel/energy-pulse/*.mod
+kernel/energy-pulse/*.mod.c
+kernel/energy-pulse/*.order
+kernel/energy-pulse/*.symvers
+kernel/energy-pulse/.*.cmd
+kernel/energy-pulse/energy-pulse.dtbo
+kernel/energy-pulse/read-energy-pulse
+bootloader/u-boot/boot.scr
+
+# Downloaded third-party tunnel binary
+/cloudflared.exe
